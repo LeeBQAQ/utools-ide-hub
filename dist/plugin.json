@@ -1,0 +1,25 @@
+{
+  "main": "index.html",
+  "logo": "logo.png",
+  "preload": "preload.js",
+  "features": [
+    {
+      "code": "openProjects",
+      "description": "搜索本机 IDE 历史项目",
+      "platform": "win32",
+      "cmds": [
+        "IDE Hub",
+        "IDE项目"
+      ]
+    },
+    {
+      "code": "manageSources",
+      "description": "管理 IDE 安装、历史来源与启动偏好",
+      "platform": "win32",
+      "cmds": [
+        "IDE Hub Settings",
+        "IDE设置"
+      ]
+    }
+  ]
+}

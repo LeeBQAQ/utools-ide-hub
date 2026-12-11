@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>IDE Hub</title>
+  <link rel="stylesheet" href="ui.css">
+  <script defer src="ui.js"></script>
+</head>
+<body>
+  <main>
+    <header class="top">
+      <div class="brand"><img src="logo.png" alt="" width="32" height="32"><div><h1>IDE Hub</h1><p>本地 IDE 项目启动器</p></div></div>
+      <nav aria-label="页面"><button id="nav-projects" type="button" aria-current="page">项目</button><button id="nav-settings" type="button">设置</button></nav>
+      <button id="refresh" type="button" class="secondary">重新扫描</button>
+    </header>
+    <p id="host-state" class="notice" role="status">等待 uTools 宿主…</p>
+    <p id="message" class="message" role="status" aria-live="polite" hidden></p>
+    <section id="projects-page" aria-labelledby="project-heading">
+      <div class="searchbar">
+        <label class="sr-only" for="query">搜索项目</label><input id="query" type="search" maxlength="2048" autocomplete="off" placeholder="搜索名称、路径或 IDE，多词组合">
+        <label class="sr-only" for="product-filter">IDE 产品</label><select id="product-filter"><option value="">全部 IDE</option></select>
+        <label class="check"><input id="hide-missing" type="checkbox" checked>隐藏缺失</label>
+      </div>
+      <div class="section-head"><h2 id="project-heading">最近项目</h2><span id="project-count"></span></div>
+      <p id="scan-status" class="muted" role="status"></p>
+      <p id="empty-projects" class="empty">等待扫描…</p>
+      <ul id="project-list" class="project-list" aria-label="搜索结果"></ul>
+      <button id="more" type="button" hidden>显示更多</button>
+      <section id="selection" class="selection" aria-label="当前选中项目" hidden>
+        <div class="selection-main"><strong id="selection-name"></strong><span id="selection-reason" class="muted"></span></div>
+        <button id="choose-launch" type="button" class="secondary">选择安装</button>
+        <button id="launch" type="button" class="primary">打开项目</button>
+      </section>
+      <footer class="hints">↑ ↓ 选择 · Enter 打开 · Esc 返回 · 搜索和历史均保存在本机</footer>
+    </section>
+    <section id="settings-page" aria-labelledby="settings-heading" hidden>
+      <div class="section-head"><h2 id="settings-heading">设置</h2><span id="dirty-state" class="muted"></span></div>
+      <p id="settings-status" class="notice"></p>
+      <section class="panel">
+        <div class="section-head"><h3>历史来源</h3><button id="add-source" type="button">添加历史文件</button></div>
+        <p class="muted">按产品管理启用状态及启动器配对，不修改 IDE 的历史文件。</p>
+        <div id="sources"></div>
+      </section>
+      <section class="panel">
+        <div class="section-head"><h3>IDE 安装</h3><button id="add-installation" type="button">选择安装目录</button></div>
+        <p class="muted">用户级安装需确认；请核对产品、目录与启动器。</p>
+        <div id="installations"></div>
+      </section>
+      <section class="panel"><h3>默认启动器</h3><div id="defaults"></div><label class="check"><input id="default-hide-missing" type="checkbox">默认隐藏缺失目录</label></section>
+      <section class="panel"><h3>扫描诊断</h3><p id="settings-progress" class="muted" role="status"></p><div id="diagnostics"></div><p id="runtime" class="muted"></p></section>
+      <div class="settings-actions"><button id="reset" type="button" class="danger">清理设置</button><button id="discard" type="button">放弃修改</button><button id="save" type="button" class="primary">保存设置</button></div>
+    </section>
+  </main>
+  <dialog id="modal" aria-labelledby="modal-title">
+    <h2 id="modal-title"></h2><div id="modal-body"></div><div id="modal-actions" class="dialog-actions"></div>
+  </dialog>
+</body>
+</html>
