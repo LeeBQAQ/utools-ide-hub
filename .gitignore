@@ -1,0 +1,11 @@
+node_modules/
+dist/
+*.tsbuildinfo
+.idea/
+.vscode/
+.superpowers/
+*.upxs
+*.log
+.env
+.env.*
+.dist-build-*/

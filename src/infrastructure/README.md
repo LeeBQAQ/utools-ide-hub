@@ -1,0 +1,3 @@
+# Infrastructure — CH03
+
+LocalSettingsStore implements the schemaVersion=1 settings contract with a serialized promise queue, strict decoding, bounded UTF-8 JSON, fixed-file optimistic compare-and-replace through SettingsFile, read-only errors for unsupported versions, confirmed reset for readable corrupt settings, and conflict/uncertain-commit protection. Unknown future versions are never reset or overwritten. Reset replaces the configuration with defaults; it does not touch IDE history or other files. Actual file operations are implemented by the Windows adapter, bound to the trusted host's dedicated existing directory. CH03 read-only self-check does not execute actual saves, resets or restart persistence tests.
