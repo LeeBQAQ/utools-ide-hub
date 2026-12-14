@@ -174,3 +174,154 @@ https://nodejs.org/docs/latest-v20.x/api/child_process.html
 最终独立应用 bundle 19 inputs，node20/CJS 编译目标、实际 Node24；受控临时目录缺省设置读取（writable/resettable=true 仅应用层逻辑、不是真实写入能力），64MiB/10000、400ms 轮询。2031ms 24 项、2440ms 42 项；10366ms 完整，completed、6 成功/0 失败/0 待处理、stale=false、两 installation status=complete、diagnostics=[]。82 原始记录、42 聚合、36 exists、6 missing、36 exists 全部含 projectIdentity、默认可见36；3 安装候选，0 verified。命令 exit 0，runtime 10.97s，临时根只有 bundle，清除成功，未打印路径、名称、真实身份或 XML。正常扫描编译并执行 native helper，不代表 launchCheck 特定 NTFS 分支或设置写入/确认经过运行验证。
 最终 npm run lint（21 TS）、npm run typecheck、npm run build、npm run check:dist 连续 exit 0；整体 2.68s，preload 20 输入、外部仅 node:child_process/node:path，UI 1 输入；九文件、完整许可、两 false 门禁通过。静态核对 dist/preload.js 无 launchLease/withLaunchLease，有 launchCheck/PROJECT_IDENTITY_CHANGED。package-lock SHA256 c16911cf641ec27728b8af126c95bf5d58e1936664d4dfbf3f742f9ba65a418c；preload b86928730458b9b19b05d9ae0b67a1e8ca2fbb0b7f0774f763c58af8ebadff9c；ui 77e0b039fe96df72018cf2e914653637dcc3478ec7736693f3329bcd1eccfc45；.git=false、暂存残留0。
 变更：src/domain/models.ts、projects.ts；src/application/hub-ports.ts、ide-hub.ts；src/infrastructure/settings-store.ts；src/platform/windows/native-path.ts、windows-query.ts、local-access.ts、launcher.ts、README.md；src/host/utools/application.ts、contracts.ts、preload.ts、src/ui/index.ts；三份设计文档及两份实施报告。dist 正常构建更新；未改 package/lock、原 Fork、原审查报告、IDE/注册表/真实设置，未新增测试及依赖。实际写入、原生确认、fake launcher、受控非 IDE 执行、真实启动、负向测试、宿主及压力验收均 NOT RUN。两个 gate 保持 false；停止等待独立复核，CH05 不进入。
+
+
+## 13. 第二轮独立复核后定向整改（2026-12-13）
+
+依据 CH03-CH04-review.md §19，用户在主开发会话确认“修复”。原 §19 的环境阻塞与 CH04-R03-A P1 属实；本轮仅解决依赖恢复与旧会话排队写入问题，不重开已静态通过的启动设计。实际工程 H:/VibeCodingSpace/utools-ide-hub，设备 DESKTOP-9KTS5OA，feat_v0.1 / HEAD 50d58df；保留原 414 行独立审查报告（原有未提交的 68 行追加）。使用 receiving-code-review、executing-plans、test-driven-development、verification-before-completion；按已批准隔离验证范围使用 Git 忽略目录内的合成探针，无新测试依赖、无 Git 写操作。未修改原审查报告。
+
+### 13.1 实际整改与边界
+
+- hub-ports.ts：HubSettingsStore.save/reset、SettingsFile.replace 明确接收会话 AbortSignal，非可选参数。设置读取保持独立信号，不能因旧会话结束而破坏恢复重读。
+- ide-hub.ts：应用服务持有 settingsSession，每次 suspend 同步 abort；resume 仅在旧 signal 已 abort 时创建新 controller。三个设置入口在调用时捕获 epoch 和 signal，排队后检查，安装重新 inspect 后再检查，信号贯穿 apply/store。旧信号不能被新会话复活。
+- settings-store.ts：串行存储任务进入时及 write 时检查 signal，取消返回 CANCELLED，原文及 CAS expected 不变；继续向底层传递。冲突/不确定仍置只读，确定取消不错误标记为不确定。
+- local-access.ts：settingsReplace 不再创建无关的独立 signal。入队/等待取消沿用 request 的删除等待任务、清 timer/listener、settled 释放 pendingWrite 机制；取得槽进入 execute 后及 spawn 前最后同步检查。**实施裁决：以启动物理写入 helper 的同步 spawn 调用为保守边界**，不把 pendingWrite、进入串行队列或取得槽视为物理启动；一旦调用 spawn，不再因会话取消 kill 写入或提前返回 CANCELLED。原超时、协议/IO 失败、CAS 和 SETTINGS_SAVE_UNCERTAIN 处理不变，实际 close 前仍占用物理槽。未声称已经进行原子 rename、能撤销写入或解决完整子进程树问题。
+- 未修改 native-path、windows-query、preload、launcher、产品模型、预算及已批准安全设计。双工程 gate 均 false，默认不注入真实执行器。真实宿主、原生确认、真实设置写入/故障恢复、实际 launchCheck/IDE 启动仍未执行。
+
+### 13.2 隔离复现与修复后验证
+
+探针 .superpowers/r03a-probe.cjs（Git 忽略，非交付源码），SHA256 2a6748916a2d0a5ea0f89ff0c0b8fbe866351672cb1e3b01f77b59962640e633。使用锁定 esbuild 内存打包真实 IdeHub、LocalSettingsStore、WindowsDiscoveryIO、defaultSettings；仅替换 node:child_process 的 spawn 为合成 helper、使用合成路径、安装对象及设置原文，不读取/写入真实用户配置、不实际运行 PowerShell、不弹原生确认或启动 IDE。命令 node .superpowers/r03a-probe.cjs。RED（修改前）exit 1，1/4：queued-save、queued-confirm、queued-reset 均断言失败（旧会话各启动 1 次写 helper，期望 0），started-write 对照 PASS。GREEN（修改后，同一探针未改断言）exit 0，4/4：占满 4 槽，三种设置任务进入等待队列，suspend 并发起恢复后释放槽，旧写 helper 启动次数为 0、原文不变、明确取消、可写状态保留，新会话可正常保存；已启动写入后 suspend，recoverSettings 等待结果，未 kill helper，成功后新会话看到更新设置。该验证覆盖 JS 应用/存储/真实队列和模拟进程边界，不是原生 Windows 文件写入、宿主生命周期或全量安全验收。
+
+### 13.3 新设备工程自检
+
+Node v26.2.0 / npm 11.13.0；原 .npmrc ignore-scripts=true、save-exact=true 不变。npm ci --ignore-scripts --no-audit --no-fund exit 0，安装 7 个锁定包。npm run lint（21 TS）、npm run typecheck、npm run build、npm run check:dist 全部 exit 0，git diff --check exit 0（原审查报告 LF/CRLF 提示，不是空白错误）。preload 20 inputs、runtime imports 仅 node:child_process/node:path，UI 1 input 无 runtime imports。dist 九文件，实际双 false，构建临时目录残留 0。
+- package-lock 原始 SHA256 71443a2eaf45e3f86e5b09fb61fe47034052af6b76c635784c7e18d729c38a38，归一化 LF 后 c16911cf641ec27728b8af126c95bf5d58e1936664d4dfbf3f742f9ba65a418c；与 §19 一致，未修改锁文件。
+- dist/preload.js SHA256 cece0803ff4081cb90fb45fa7b2ecd591a1da85be626c2f7f07021f3f6ea096b；dist/ui.js SHA256 77e0b039fe96df72018cf2e914653637dcc3478ec7736693f3329bcd1eccfc45。
+- 原审查报告 SHA256 a287cfc02ed6027fcc49482d8f063ea7fc03fbeed76a1963cd9ea3649bd4672e（本轮读取后未改）。源码修改仅上述四文件，另追加 CH03/04 实施结果；保留审查会话原改动，未提交/推送。
+新设备真实本机正常扫描尚未重跑，Node26 不代表 uTools Node20 实际宿主兼容。仅针对本缺陷的隔离探针通过，其他原生/压力/真实设置与启动验收未获证据。等待独立复核；不解除两 gate，不进入 CH05 或发布。
+
+
+## 14. V01–V02 集中隔离验收（2026-12-13）
+
+授权依据：联合独立审查 §20 通过后，用户确认执行 V01–V02 集中隔离验证。本轮仅验收及定位故障，不自动修复新发现缺陷，不解除正式门禁。实际工程 H:/VibeCodingSpace/utools-ide-hub，DESKTOP-9KTS5OA，feat_v0.1 / HEAD 50d58df；保留原未提交的四源码文件、两实施报告和独立报告追加。Node v26.2.0 / npm 11.13.0。所有文件读写测试仅在 .superpowers 下随机创建的独立合成目录；不读取/写入真实 IDE 或用户设置，不调用真实注册表查询作为合成安装授权依据。实际 helper 使用本机固定 PowerShell/C# 源码；启动 fixture exe 仅为不可执行的普通文件，真实执行适配器单独使用本机 Node 和自建临时脚本。未启动真实 IDE、未加载 uTools、未执行 Git 写操作。
+
+### 14.1 真实隔离存储 V01（6/13 PASS，7 FAIL）
+
+| 用例 | 结果 | 证据 |
+|---|---|---|
+| V01-01 缺失/创建/覆盖/重启/重置 | FAIL | 缺失读取及可写标识正确；首次 save 返回 SETTINGS_SAVE_UNCERTAIN，后续同用例步骤未执行 |
+| V01-02 缺失与零字节 CAS | FAIL | 缺失读取、外部创建空文件的 CAS 冲突及原空文件保留成立；读取空原文后实际替换失败 |
+| V01-03 外部修改/CAS/重读 | FAIL | 外部内容保留、冲突降级只读、重读成功；重读后的保存失败 |
+| V01-04 BOM/CAS | FAIL | BOM 可解析且识别配置内容；实际保存失败 |
+| V01-schema-future | PASS | BOM+schemaVersion 2 只读、不可重置、原字节不变 |
+| V01-schema-unknown | PASS | 不完整 JSON 只读、不可重置、原字节不变 |
+| V01-schema-corrupt | FAIL | 已知损坏 v1 可重置标志正确，拒绝未确认重置；已确认重置写入失败 |
+| V01-schema-invalid-utf8 | PASS | 严格解码，禁止写入及重置 |
+| V01-schema-oversize | PASS | 超过 1MiB，FILE_TOO_LARGE，禁止重置 |
+| V01-10 root change | PASS | 替换已绑定设置根，写入冲突且重读 SETTINGS_ROOT_CHANGED，旧根及新根均未被错误覆盖 |
+| V01-11 lock occupied | FAIL | 已存在锁原文保留、返回不确定、降级只读；去除自有 fixture 锁、重读成功后保存仍失败 |
+| V01-12 cooperating writers | FAIL | 两实例同时保存，预期恰一成功，实际两者均返回不确定（成功数 0） |
+| V01-13 settings junction | PASS | 合成目录联接不被跟随，目标配置原文不变 |
+
+### 14.2 新发现 V01-R01（P1）真实设置提交失败
+
+定位 src/platform/windows/native-path.ts 的 RenameSettings：通过持有的目标目录句柄、固定文件名和 FILE_RENAME_INFO 缓冲区调用 SetFileInformationByHandle(file,3,...)，当前本机真实创建/覆盖均失败。独立底层诊断 .superpowers/v01-native-diagnostic.cjs 使用原 WINDOWS_QUERY / WINDOWS_NATIVE_SOURCE，固定真实 PowerShell，向合成目录发送 settingsRead、缺失 settingsReplace、已有空文件 settingsReplace；原始协议均返回 SETTINGS_RENAME_FAILED，创建失败后目录为空，覆盖失败后仍仅有原文件；自建临时目录清理成功。为获取原始错误码，另仅在内存中将失败分支增加 Console.Error.WriteLine(Marshal.GetLastWin32Error())，不修改磁盘源码；两次失败均输出 Win32 87（ERROR_INVALID_PARAMETER）。上层保守映射 SETTINGS_SAVE_UNCERTAIN，未发现错误报告为成功。七个失败是同一提交环节的阻断证据，具体 API 参数、结构布局或当前系统兼容性需继续验证，不在本轮断言某一字段为已证实唯一根因。建议定向修复 RenameSettings，保留句柄级访问、原子替换、固定目标、CAS、冲突分类、锁、Flush 和失败清理；不要以不受控的名称覆盖写入规避。参考 Microsoft FILE_RENAME_INFO 文档：https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-file_rename_info ；若需评估原生相对重命名接口，参考 https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/ns-ntifs-_file_rename_information 。本轮没有改变实现或选择替代接口。此 P1 阻断真实设置写入及正式功能验收，需整改后复跑全部 V01。
+
+### 14.3 V01 合成异常及会话回归（8/8 PASS）
+
+同一生产应用/存储/队列代码，仅在独立探针模块装载时替换底层 child_process.spawn；不调用真实 PowerShell 或写真实设置。原 .superpowers/r03a-probe.cjs 4/4（queued-save/confirm/reset 及 started-write）重新运行 exit 0。新 .superpowers/v01-v02-fault-probe.cjs 的 V01 四项：冲突与分段 stderr cleanup marker 保留、非法响应不确定、已启动进程异常退出不确定、8s 逻辑超时/物理未 close 时禁止重读/迟到 close 后恢复实际配置，均 PASS。初次故障探针迟到场景的最后一条深度相等断言因 defaultSettings 的 null prototype 与 JSON 解析普通对象不同而失败，业务恢复值相同；改为独立普通 JSON 字面量期望（主探针 fixture 同步改用独立字面量），不放宽配置字段断言或期望错误码，未修改生产代码。修订后完整复跑原生矩阵仍 6/13 + V02 17/17，故障探针 5/5（含 V02-F01）exit 0。真实 CAS 原子替换和真实 helper 超时异常的成功恢复尚不能由合成测试代替。
+
+### 14.4 V02 已执行启动验收（18/18 PASS，非完整环境验收）
+
+V02-01 实际 Windows 固定 NTFS、合成 IDE 根/launcher/project 句柄身份、真实 provider 从合成显式手工绑定复核；实际 WindowsProjectLauncher 使用 fake process 回调，精确绝对 exe、唯一项目参数（含中文、空格、&、括号）、cwd 为 bin、受控 PATH/环境（未继承被禁止变量）。V02-02 无执行器默认门禁；03 stale；04 abort；05 unknown；06 产品不匹配；07 未确认；08 项目目录身份变化；09 UNC；10 合成 junction；11 原生 launcher 白名单；12 最终检查返回后 stillCurrent=false；13 provider 完成后元数据产品变化；14 launcher 被替换；15 真实 hub 并发 BUSY、suspend 与代次失效；16 真实 spawnVerifiedProcess 仅调用 Node + 自建脚本，验证参数、cwd、独立环境标记；17 缺失可执行文件返回 LAUNCH_FAILED。以上全部 PASS。V02-F01 使用合成进程实际等待 8s，LAUNCH_ACCEPTANCE_UNKNOWN、启动次数1、kill=0、unref=1，PASS。没有实际执行合成 IDE 文件、没有真实 IDE 打开项目；非固定卷真实设备、映射变化、系统 HKLM 安装授权完整实测、真实 uTools Node20 及 IDE CLI/插件环境兼容性仍 NOT RUN。合成元数据改动及目录替换仅限随机临时目录，不代表对抗恶意同用户。
+
+### 14.5 复现、工程自检及停止条件
+
+- node .superpowers/v01-v02-probe.cjs：首次真实矩阵 exit 1（23/30），修订 fixture 后重新运行同样 23/30，7 失败均 V01。修订后用 cmd 串接故障探针，最后进程 exit 0 不代表前一矩阵通过，按每个探针实际结果计数。
+- node .superpowers/v01-native-diagnostic.cjs：诊断本身 exit 0，打印两次原生失败（不是业务通过）；内存诊断追加 Win32 87。
+- node .superpowers/r03a-probe.cjs：4/4，exit 0。node .superpowers/v01-v02-fault-probe.cjs：最终 5/5，exit 0。总计 32/39，7 失败；诊断和工程命令不混入用例数。
+- 忽略目录探针最终 SHA256：v01-v02-probe.cjs 7691f163d34ce6590aa95ae648dbea609ca1b7bf196709fb7a710def3484020e；v01-native-diagnostic.cjs 431558371dce36d6ce809bb8918ecf1758138bb1b4980212733b4bbb1e2aec25；v01-v02-fault-probe.cjs 72f06e70aa9bb90a01b4791ad21d4b608ace9c836b47e625e3341698dceb313e。保留供整改和独立复核重跑，不新增交付测试依赖或提交文件。真实临时 fixture 根残留0。
+- npm run lint、typecheck、build、check:dist 全部 exit 0；dist 九文件，实际两 false 门禁；preload SHA256 cece0803ff4081cb90fb45fa7b2ecd591a1da85be626c2f7f07021f3f6ea096b，lock SHA256 71443a2eaf45e3f86e5b09fb61fe47034052af6b76c635784c7e18d729c38a38，独立报告 SHA256 139d71060e63a8abbb5c37870127e2e7133468c4f93a65dd043e701c4e35c160 均保持。git diff --check exit 0，仅已有 LF/CRLF 提示。
+本轮不修改生产源码或原审查报告，新增 V01-R01 P1，CH04-R03-A 保持已关闭。工程代码此前独立通过不等同实际写入通过。V01 FAIL，V02 已执行用例通过；不解除 SETTINGS_WRITE_ENABLED / LAUNCH_ENABLED，不进入 CH05。正常真实本机扫描、真实宿主和原生对话框、真实 IDE、压力与发布验收仍 NOT RUN。停止等待用户批准定向整改。
+
+
+## 15. V01-R01 定向整改与 V01–V02 全量复验（2026-12-13）
+
+授权依据：§14 发现原生设置替换 P1，用户回复“确定”，批准定向修复并复跑全部 39 项。实际工程 H:/VibeCodingSpace/utools-ide-hub，DESKTOP-9KTS5OA，feat_v0.1 / HEAD 50d58df。保留原独立审查 §20、既有四个源码未提交改动、历史验收记录；不重构 V02，不解除门禁，无 Git 写操作。
+
+### 15.1 原因定位和修复决策
+
+对照 Microsoft FILE_RENAME_INFO、FILE_RENAME_INFORMATION 及 NtSetInformationFile 文档，在独立临时目录用当前 Windows 原生 helper 的内存变体逐项实验。实验脚本 .superpowers/v01-rename-experiment.cjs（SHA256 fc6efb3ebaaa2fa6dadd4bbba61dea2073ea2fbcfc77ec8571eb2f9b8c42d74f）针对修复前源码，修复后不能直接用其旧源码匹配规则执行；不修改生产源码来运行变体。
+| 内存实验 | 首次创建/覆盖结果 |
+|---|---|
+| 原 Win32 SetFileInformationByHandle(FileRenameInfo)，非空 RootDirectory | 均 Win32 87 |
+| Win32 同样调用，仅扩大缓冲区为结构体大小+名字字节数 | 均 Win32 87 |
+| NtSetInformationFile(FileRenameInformation)，非空 RootDirectory | 均 NTSTATUS C0000043（共享冲突） |
+| 同一 NT 调用，扩大缓冲区 | 均 NTSTATUS C0000043 |
+| NT 同目录重命名，RootDirectory=NULL，固定单一文件名 | 创建及覆盖均成功，目标内容逐字确认，目录仅有固定设置文件 |
+
+结论限实际本机：原 Win32 相对重命名组合不能执行；仅扩大缓冲区无效，换 NT 接口但保留非空目标根句柄会发生共享冲突。采用明确的 NT 同目录重命名语义解决问题，而非声称所有 Windows 版本的 Win32 非空 RootDirectory 均不支持。Microsoft Native FILE_RENAME_INFORMATION 规定同目录简单文件名使用 NULL RootDirectory；目标基于源文件所属目录，并非当前工作目录。实际 helper cwd 为 System32，合成目标位于 H 盘随机目录，成功目标正确。文档：
+- https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-file_rename_info
+- https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/ns-ntifs-_file_rename_information
+- https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/content/ntifs/nf-ntifs-ntsetinformationfile
+
+实际仅修改 src/platform/windows/native-path.ts：增加 NtSetInformationFile 的 SafeFileHandle P/Invoke（out IoStatus，uint 长度，信息类 int）；RenameSettings 改用 FileRenameInformation=10、NULL RootDirectory、固定 SettingsName UTF-16 简单文件名、正确的指针宽度偏移及结构体大小+名字长度缓冲区，清零后填入 ReplaceIfExists、文件名长度及字节，NTSTATUS 非零保留 SETTINGS_RENAME_FAILED。源临时文件仍由持有且复核的设置根相对打开，保留全部祖先及根句柄、共享限制、固定目标、临时文件 DELETE 权限、两次 CAS、独占 create-only 锁、Flush(true)、失败时 MarkDelete 及最终清理，不新增普通路径回退或先删除再写。保留已有合作写入者和可信本机威胁模型，不宣称对抗非合作写入者竞态、断电或同用户恶意进程。本轮未对 32 位实际宿主、其他卷/Windows 版本执行兼容验证。
+
+### 15.2 完整复验（39/39 PASS）
+
+原 §14 的三个回归探针内容和 SHA256 均不变。原生诊断首次创建返回成功；原诊断脚本随后仍用空内容作为预期 CAS，因首写已成功而返回 SETTINGS_CONFLICT，这是正确拒绝，不是覆盖失败。完整原生矩阵另独立验证正确预期的覆盖和空文件替换。
+| 命令 | 实际结果 |
+|---|---|
+| node .superpowers/v01-v02-probe.cjs | exit 0，30/30；真实隔离存储 13/13、原生启动检查与受控执行 17/17；21.98s |
+| node .superpowers/r03a-probe.cjs | 4/4 会话取消回归 |
+| node .superpowers/v01-v02-fault-probe.cjs | exit 0，5/5（V01 故障恢复4、V02 超时1）；与上一命令串联共16.33s |
+
+V01 之前七个失败全部通过：首次创建/覆盖/重载/重置，缺失与空文件 CAS，外部修改冲突后重读保存，BOM 原文 CAS，已知损坏 v1 确认重置，占用锁后恢复写入，两合作写入者恰一成功。六个原保护场景仍通过。V01 合计21/21（真实13、合成异常4、会话4），V02 合计18/18（实际隔离17、模拟启动超时1），总体39/39，未修改期望、断言或缩小矩阵。真实合成临时目录均清理，残留0。测试仅在 .superpowers 随机目录，真实执行器仅启动 Node+自建脚本；不触碰真实用户设置，不加载真实 uTools，不启动 IDE。隔离证据不等于宿主、原生确认、真实 IDE、非固定卷/卷映射变化、系统安装完整授权、实际异常 close、性能或发布验收。
+
+### 15.3 工程及边界确认
+
+npm run lint（21 TS）、typecheck、build、check:dist 全部 exit 0，git diff --check exit 0（既有 LF/CRLF 提示）；整体 3.06s。preload 20 输入、runtime imports 仅 node:child_process/node:path；UI 1 输入；九文件构建及许可校验通过，产物含 NtSetInformationFile，实际两 gate=false。
+- preload SHA256 2f4869219614ff4704f4a567fd82372e47f0c5ba20ba7415445834c2ca0aed32；UI 77e0b039fe96df72018cf2e914653637dcc3478ec7736693f3329bcd1eccfc45（未变）。
+- package-lock 71443a2eaf45e3f86e5b09fb61fe47034052af6b76c635784c7e18d729c38a38，独立报告 139d71060e63a8abbb5c37870127e2e7133468c4f93a65dd043e701c4e35c160，三个回归探针 SHA256 与 §14.5 一致。
+- 本轮生产源码只新增 native-path.ts 定向 diff；新增一个 Git 忽略诊断实验脚本、追加两份实施报告，未修改旧探针或依赖、原审查报告、其他源码、暂存区或 HEAD。
+
+实施者结论：V01-R01 已整改，V01–V02 已执行的39项全部通过，待独立复核；原 CH04-R03-A 保持关闭。双正式功能门禁仍 false，V03 只读宿主及剩余验收单独授权，CH05 不进入。停止等待复核。
+
+
+## 16. V03 四段 IDE 版本号定向修复（2026-12-13）
+
+用户在 V03 真实宿主截图中发现 IDEA/PyCharm/WebStorm 安装均显示版本未知，确认修复。只读核实三个已展示安装的 product-info.json：IU 2026.3.0.1、PY 2026.3.0.2、WS 2026.3.0.1，versionSuffix=null。原 parseVersion 仅支持两/三段；域模型、排序、设置解码重建及 UI 格式化均没有第四段。命名 V03-R01（版本识别兼容性缺陷）；原安装候选及 HKCU 待确认行为符合设计，不调整授权机制。
+
+本轮仅修改五个生产文件：models.ts 的 Version 新增可选 revision:number；products.ts 解析2/3/4段（各段1–4位），保留既有 EAP/Preview/Canary/Beta/RC 语义及非法值 unknown；projects.ts 在 major/minor/patch 后数字比较 revision，缺省按0，等价版本仍要求用户选择，来源配对/产品偏好/稳定版版本线及 verified 候选限制不变；settings.ts 对可选 revision 校验整数0–9999并重建保留，旧 schemaVersion=1 无 revision 的表示完全保留，无迁移/重置；ui/index.ts 的通用版本显示追加明确存在的第四段（含0），沿用旧三段显示和 EAP 标志。实施裁决：第四段为可选 revision，未把版本号折算成单一 patch，不保证旧构建回退后保存新四段字段仍无损（旧解码器会丢弃未知字段）。
+
+隔离探针 .superpowers/v03-version-probe.cjs（SHA256 9fa51243f11d2f109d2b5041656720b8366ed38b2a6ac981df446f9224608c43），使用实际 parseVersion/configProduct、chooseInstallation、decodeSettings 以及从 UI 源码取出的实际格式化函数；纯合成数据，内存编译，无宿主、写入或执行。修改前5/14（9失败），修改后原脚本14/14，退出0。覆盖四段含0、两/三段兼容、预览后缀、非法五段/超限/错误类型、配置目录、格式化、数字排序不受输入顺序影响、缺省与0等价、patch与版本线优先、未确认/EAP不自动选择、显式偏好、旧设置保留、新设置 roundtrip、非法第四段拒绝。三个原 V01–V02 探针不修改，完整重新运行30+4+5=39/39，exit0，38.48s。四项工程命令均通过，dist九文件、双门禁 false，git diff --check通过（原历史报告换行提示）。
+
+实际只读扫描 .superpowers/v03-version-actual.cjs（SHA256 70848cacf2eb6d5b7f80c61c70b404fa1825b3a8eb74bd52028fcfbfd428d816），实际应用组合 node20 编译目标、Node26运行、独立临时设置根、enableLaunch=false；真实正常扫描2成功0失败，5项目、4安装，三个目标安装均按完整版本号返回且保持 needsConfirmation/hkcu；另外1个 unknown 候选经只读分类确认为 invalid/hkcu/idea，不属于已发现有效安装的四段解析问题。无 verified，无临时设置文件写入，运行退出0（6.30s/6.24s两次），临时目录清理成功。真实宿主重新加载新版产物后的显示尚需确认，不以应用层结果冒充宿主实测。
+
+构建 preload SHA256 6c3a1851897b1193ed612e34611ef60c772d4fa6af67a578e3d071167bf8016b；UI 359ea394ce5d217b9f52148ba0d36928c0addc16781ab9c93a07c3e5462baede；锁文件 71443a2eaf45e3f86e5b09fb61fe47034052af6b76c635784c7e18d729c38a38；独立审查报告 §21 SHA256 01cd71ea411f16b40f15164c99cb55fa3c9aea8c85344a4ea3cad5f0fcdea805；原39项探针hash与§14/15一致。仅新增Git忽略目录内的两个隔离探针及本次定向五文件diff、实施记录，不改锁文件、审查报告、真实配置或IDE、不执行Git写操作。双门禁保持关闭，V03 继续只读宿主验收；本次新增代码待后续集中独立复核，不提前进入CH05。
+
+
+## 17. V03-R02/R03 安装列表及重复进入定向优化（2026-12-13）
+
+用户提供新版实际宿主截图，PyCharm 2026.3.0.2 / WebStorm 2026.3.0.1 已正确显示，另有 invalid/hkcu IDEA，项目页全部IDE可见4个目录可用项目；用户反馈每次打开均重新加载并明确批准隐藏无效安装与60秒内存缓存策略。只读核实失效 IDEA 注册表候选对应安装根、product-info.json、idea64.exe 均不存在；不修改注册表。源码根因：preload enter 无条件 h.refresh()。
+
+本轮生产源码变更限 ide-hub.ts、preload.ts、ui/index.ts（保留 §13–16 所有既有变更）。R02 仅展示层筛除 invalid，安装区显示隐藏数量并指向扫描诊断；诊断保留原错误码、产品、发现来源、本地根路径；未确认候选、合法 unknown 版本仍展示，已保存确认/原偏好保留管理入口。R03 新增 refreshOnEnter 及完成快照 completedAt，performance.now 单调时钟，60秒内仅复用同 revision、完整且非 stale、无在途/请求的缓存，空完整快照同样复用；失败/取消/部分结果/设置变化/进程销毁不命中有效缓存，手动刷新强制执行。实施裁决：已有同 revision 完整快照的暖刷新先同步标 stale 并保留整份旧列表（包括空列表）直至完整成功后整体替换，失败/部分结果仅显示旧快照与当前诊断，不能启动。排队后续轮同样先 stale，避免第一轮完成后第二轮仍可启动旧快照；无同 revision 完整缓存时保持冷扫描逐源增量，最终失败的部分结果仅供查看。快速取消、迟到 callback、单飞、设置保存取消、启动最终 guard 及原生身份复核不放宽；不新增持久化缓存。TTL 在进入时判断，不运行常驻周期任务。此为已批准体验调整的更保守安全边界，DECISIONS.md/ARCHITECTURE.md 已补充。
+
+专项探针 .superpowers/v03-cache-probe.cjs（35cfe467493a49be81331b569c37a0b9512d7d1ae81c93461e0ca478bd0c5a3f）合成 scanner/store/probe/launcher，模拟单调时钟；旧实现缺少 refreshOnEnter，初次探针因方法不存在终止，不声称完整13项RED已执行。实施后最终13/13：冷启动与59999ms重进、60000ms暖刷新保留旧列表/拒绝旧启动、手动刷新、失败/部分失败/异常三种重试、取消迟到、设置失效、空快照、冷部分结果、开始前取消、旧轮未结束重进、连续排队刷新。UI 探针 .superpowers/v03-ui-invalid-probe.cjs（d9672ff78839cb2d450c2f5c01e84edcc6368e37d8296572267207fe7d964732）提取实际 settings/diagnostics 渲染函数，以最小合成DOM验证混合、仅invalid、保存确认/失效偏好三种场景3/3；非宿主DOM实测。原版本专项14/14、原V01/V02 39/39，原探针hash不变，合计69/69（新专项16、原53）。工程命令 lint/typecheck/build/check:dist 全部退出0（3.05s），原39项命令退出0（38.24s），git diff --check通过。
+
+在真实本机只读 preflight 的内存版本追加 suspend/initialize/recoverSettings/resume/refreshOnEnter 与前后 search 深比较，不改原脚本磁盘内容，独立临时设置根。2来源成功0失败、5项目（4存在1缺失）、4安装（0 verified），冷扫描6029ms、首批2111ms；同实例重进+查询0.65ms，generation=1 不变且快照完全相等，退出0、临时根清理。该时间仅应用服务路径单次观测，不是 uTools 真实UI打开时间；不能推断宿主销毁后仍可复用。首批仍略超2秒目标。
+
+dist九文件、两 gate=false，preload SHA256 07b87563958e2542ee140b40a3813140b5c17db8112a358333ba138d53436879；ui c7b84c5ba5fa06fe20ae30ea8bcdb731329003f6372a4261c36e529a522286cd；lock 71443a2eaf45e3f86e5b09fb61fe47034052af6b76c635784c7e18d729c38a38；原独立报告 01cd71ea411f16b40f15164c99cb55fa3c9aea8c85344a4ea3cad5f0fcdea805，保持不变。真实合成临时根残留0。没有修改真实用户设置、IDE、注册表、Git暂存或提交、已加载插件；新增探针均忽略目录。等待用户重载最新dist并实测同一宿主实例退出重进及暖刷新；R01–R03 后续集中独立复核，V03尚未完整通过，双门禁不解锁，不进入CH05。
+
+
+## 18. V03-R04 持久化缓存与后台增量展示（2026-12-13）
+
+用户反馈 R03 后真实宿主每次打开仍清空列表，明确批准采用本地持久化缓存+后台增量刷新。未确定宿主实际立即结束运行开关，不假定是唯一原因。核实 uTools 官方本地数据目录不参与同步（https://www.u-tools.cn/docs/development/storage.html），不采用 dbStorage。ADR-17/ARCHITECTURE §11 记录完整契约。
+
+本轮新增 src/infrastructure/project-cache.ts，修改 hub-ports/ide-hub、host application/preload、native-path/windows-query/local-access、ui/index、scripts/build.mjs/check-dist.mjs；保留既有修改及锁文件。独立固定缓存文件 ide-hub-project-cache-v1.json/独立锁/临时名前缀，同一受控 native settings file 机制区分两个固定槽，原settings协议不传cache字段仍走原文件，非布尔cache选择拒绝。新增内置 node:crypto 严格列入 preload 构建及产物 allowlist，renderer 仍无 Node imports；初次构建因漏更新 check-dist 的原精确允许列表失败，已补全且最终四工程命令全部通过。无新npm依赖，无真实设置/IDE/注册表/Git写操作；缓存写入独立于两正式gate，只有 preload 组合显式启用。
+
+实现裁决：1MiB/10000条/7天有效读取期限，严格字段白名单、设置摘要、时间、UTF8及长度校验，非法/超限或无法读安全降级，未变化投影24小时内不重写；缓存文件超期不加载但不保证物理删除。缓存无身份/安装ID/授权/源原文，恢复代次0、stale、无候选，不能启动。设置与缓存并发读取。后台仍独立安全读取所有启用来源、扫描安装、核验项目；磁盘恢复时逐源更新/新增展示投影（与权威 accumulator 分离），不提前删除未复核旧行，失败/取消恢复旧投影，完整成功后整体验证替换并移除已消失项，变化才best-effort写盘。增量范围为显示与写盘，不是按mtime跳过未变化XML的磁盘IO；同实例60秒内存策略及暖刷新保守整体替换维持。用户授权缓存是单独的新能力，未解除设置/启动gate。
+
+隔离探针 .superpowers/v03-persistent-cache-probe.cjs SHA256 a48be3d3025bfd3988d26f595b6d95b992f3f283bd788053669e3c9062a5990d 最终15/15，真实 Windows 固定缓存槽创建/替换/跨实例/CAS/与settings隔离/根junction；合成跨实例恢复、设置不匹配或不可读、缓存授权注入剥离、损坏/未知schema/时间/非法字段/超限、变化写入/空删除、失败/冲突/取消、增量展示仅查看及回滚。原缓存13、UI3、版本14、原V01/V02 39，全部通过，共84/84（最后UI提示及编码提前限额变动后复跑全部45项专项；原39项在同一轮最终小修改前通过，未再声称该39项于最终产物重跑）。真实两个独立 Node 进程探针 .superpowers/v03-persistent-process-probe.cjs SHA256 0187681f59fdc2ff2df5815190b4966b983200621e7c6470e36f4a6ec0a19930：seed PID29020 6926ms完整扫描5项，reopen PID11704 567ms在尚未发起扫描时恢复5条、代次0/旧/无授权、launch拒绝，后台完整6211ms，缓存5条1178字节，无settings文件；退出0、临时根清理。该进程预检在最终提示及提前编码上限微调之前执行，非实际 uTools 打开耗时。仍需真实宿主重新加载并确认首次扫描后跨进程重进；未写真实用户目录。
+
+最终 lint 22 TS、typecheck/build/check:dist全部 exit0，preload 21 inputs、内置child_process/crypto/path、UI 1 input 无外部运行依赖，九文件及双false gate、git diff --check通过（换行警告），临时根残留0。preload SHA256 d90ed51ab8a698a073b23c6bd022f815a2b651cc365bac9b1f46127120f5758e；ui SHA256 3f7cf222a45ceebce95cb124eee69c81a959430793d1afa5d019429ef403a1f0；原审查报告及lock hash与§16/17一致。探针在忽略目录内，独立审查待执行。V03未完整通过，不进入CH05，不修改实际已加载插件、不启用实际设置/IDE启动。

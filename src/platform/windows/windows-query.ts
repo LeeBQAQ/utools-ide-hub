@@ -69,7 +69,7 @@ export const WINDOWS_QUERY =
 "  if($kind -notin @('file','directory')){return (Failed 'INVALID_OPERATION')}\n" +
 "  $opened=$null; $meta=$null; $exe=$null; $project=$null\n" +
 "  try {\n" +
-"    Add-Type -TypeDefinition $env:IDEHUB_NATIVE_SOURCE\n" +
+"    if(-not ('IdeHubNativePath' -as [type])){Add-Type -TypeDefinition $env:IDEHUB_NATIVE_SOURCE}\n" +
 "    $opened=[IdeHubNativePath]::Open([string]$req.path,($kind -eq 'directory'),($req.op -in @('read','list')))\n" +
 "    if($req.op -eq 'check'){\n" +
 "      return (Reply @{availability='exists';path=[string]$req.path;kind=$kind;identity=$opened.Identity;ancestors=$opened.Ancestors;volumeDevice=$opened.Device})\n" +
@@ -79,11 +79,12 @@ export const WINDOWS_QUERY =
 "      return (Reply @{names=$listing.names;truncated=$listing.truncated})\n" +
 "    }\n" +
 "    if($req.op -eq 'read'){return (Reply ($opened.Read([int]$req.limit)))}\n" +
-"    if($req.op -eq 'settingsRead'){return (Reply @{content=$opened.ReadSettings();rootIdentity=$opened.Identity;volumeDevice=$opened.Device})}\n" +
+"    if($req.op -in @('settingsRead','settingsReplace') -and $null -ne $req.cache -and $req.cache -isnot [bool]){return (Failed 'INVALID_OPERATION')}\n" +
+"    if($req.op -eq 'settingsRead'){return (Reply @{content=$opened.ReadSettings(($req.cache -eq $true));rootIdentity=$opened.Identity;volumeDevice=$opened.Device})}\n" +
 "    if($req.op -eq 'settingsReplace'){\n" +
 "      if($opened.Identity -cne [string]$req.rootIdentity -or $opened.Device -ine [string]$req.volumeDevice){return (Failed 'SETTINGS_CONFLICT')}\n" +
 "      if($req.expectedExists -isnot [bool] -or $req.expected -isnot [string] -or $req.content -isnot [string]){return (Failed 'INVALID_OPERATION')}\n" +
-"      $opened.ReplaceSettings($req.expectedExists,[string]$req.expected,[string]$req.content)\n" +
+"      $opened.ReplaceSettings($req.expectedExists,[string]$req.expected,[string]$req.content,($req.cache -eq $true))\n" +
 "      return (Reply $true)\n" +
 "    }\n" +
 "    # Both metadata and launcher are opened relative to the same held installation root.\n" +
@@ -110,8 +111,44 @@ export const WINDOWS_QUERY =
 "    if($project){$project.Dispose()};if($exe){$exe.Dispose()};if($meta){$meta.Dispose()};if($opened){$opened.Dispose()}\n" +
 "  }\n" +
 "}\n" +
+"function Dispatch($req) {\n" +
+"  if($req.op -eq 'readBatch'){\n" +
+"    if($req.items -isnot [array] -or $req.items.Count -lt 2 -or $req.items.Count -gt 4){return (Failed 'INVALID_OPERATION')}\n" +
+"    $bytes=0\n" +
+"    foreach($item in $req.items){\n" +
+"      if($null -eq $item -or $item.op -notin @('check','list','inspect','settingsRead')){return (Failed 'INVALID_OPERATION')}\n" +
+"      if($item.path -isnot [string] -or $item.path.Length -gt 1024){return (Failed 'INVALID_OPERATION')}\n" +
+"      if($item.op -eq 'inspect'){if($item.limit -lt 1 -or $item.limit -gt 2097152){return (Failed 'INVALID_OPERATION')};$bytes+=2097152}\n" +
+"      if($item.op -eq 'list' -and ($item.limit -lt 1 -or $item.limit -gt 200)){return (Failed 'INVALID_OPERATION')}\n" +
+"      if($item.op -eq 'settingsRead'){$bytes+=1048576}\n" +
+"    }\n" +
+"    if($bytes -gt 6291456){return (Failed 'INVALID_OPERATION')}\n" +
+"    $results=New-Object 'System.Collections.Generic.List[object]'\n" +
+"    foreach($item in $req.items){\n" +
+"      try{$response=Run $item}catch{$response=Failed 'WINDOWS_IO_UNAVAILABLE'}\n" +
+"      $results.Add(@{index=$results.Count;result=$response})\n" +
+"    }\n" +
+"    return (Reply ($results.ToArray()))\n" +
+"  }\n" +
+"  if($req.op -eq 'listGroup'){\n" +
+"    if($req.paths -isnot [array] -or $req.paths.Count -lt 1 -or $req.paths.Count -gt 8 -or ($req.limit -isnot [int] -and $req.limit -isnot [long]) -or $req.limit -lt 1 -or $req.limit -gt 200){return (Failed 'INVALID_OPERATION')}\n" +
+"    foreach($path in $req.paths){if($path -isnot [string] -or $path.Length -gt 1024){return (Failed 'INVALID_OPERATION')}}\n" +
+"    $remaining=[int]$req.limit\n" +
+"    $results=New-Object 'System.Collections.Generic.List[object]'\n" +
+"    foreach($path in $req.paths){\n" +
+"      if($remaining -le 0){$response=Failed 'SCAN_DIRECTORY_LIMIT'}\n" +
+"      else{\n" +
+"        try{$response=Run @{op='list';path=$path;limit=$remaining}}catch{$response=Failed 'WINDOWS_IO_UNAVAILABLE'}\n" +
+"        if($response.ok){$remaining-= @($response.value.names).Count}\n" +
+"      }\n" +
+"      $results.Add(@{index=$results.Count;result=$response})\n" +
+"    }\n" +
+"    return (Reply ($results.ToArray()))\n" +
+"  }\n" +
+"  return (Run $req)\n" +
+"}\n" +
 "try {\n" +
 "  $req=[Console]::In.ReadLine() | ConvertFrom-Json\n" +
-"  $result=Run $req\n" +
+"  $result=Dispatch $req\n" +
 "} catch { $result=Failed 'WINDOWS_IO_UNAVAILABLE' }\n" +
-"if($null -ne $result){[Console]::Out.WriteLine(($result | ConvertTo-Json -Compress -Depth 6))}\n";
+"if($null -ne $result){[Console]::Out.WriteLine(($result | ConvertTo-Json -Compress -Depth 8))}\n";

@@ -23,6 +23,8 @@ export interface DiscoveryRoots {
 }
 export interface InstallationInspection { readonly metadata: string; readonly rootIdentity: string; readonly ancestors: readonly string[]; readonly launcherIdentity: string; readonly volumeDevice: string }
 export interface WindowsDiscoveryAccess extends LocalFileAccess {
+  /** Optional fixed-root enumeration sharing a single name-visit budget in order. */
+  listDirectoriesGroup?(values:readonly string[],limit:number,signal:AbortSignal):Promise<readonly Result<{readonly names:readonly string[];readonly truncated:boolean;readonly visited:number}>[]>;
   inspectInstallation(root: string, launcher: string, signal: AbortSignal): Promise<Result<InstallationInspection>>;
   roots(signal: AbortSignal): Promise<Result<DiscoveryRoots>>;
   registrations(signal: AbortSignal): Promise<Result<{ readonly entries: readonly InstallationRegistration[]; readonly truncated: boolean; readonly incomplete: boolean; readonly successfulViews: number; readonly failedViews: number }>>;

@@ -38,7 +38,7 @@ export function stableInstallationId(item: IdeInstallation): string {
 }
 function stableVersion(v: Version): v is Exclude<Version,"unknown"> { return v !== "unknown" && v.channel === "stable"; }
 function compareVersion(a: Exclude<Version,"unknown">,b: Exclude<Version,"unknown">): number {
-  return b.major-a.major || b.minor-a.minor || b.patch-a.patch;
+  return b.major-a.major || b.minor-a.minor || b.patch-a.patch || (b.revision??0)-(a.revision??0);
 }
 export function chooseInstallation(product: string, contributions: readonly Contribution[], installations: readonly IdeInstallation[], settings: SettingsV1): InstallationChoice {
   const candidates = installations.filter(i => i.productId === product && i.validationStatus === "verified" && !!i.rootIdentity && !!i.launcherIdentity);

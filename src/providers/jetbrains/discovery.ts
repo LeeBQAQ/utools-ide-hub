@@ -124,24 +124,27 @@ export class JetBrainsDiscovery implements HistorySourceDiscovery, InstallationD
     const programRoots: string[] = [];
     const checkedProgramRoots: CheckedRoot[] = [];
     let visited = 0;
-    // Each list is bounded and all enumerated directory names consume the shared visit budget.
-    const list = async (base: string): Promise<readonly string[]> => {
-      if (signal.aborted) return [];
-      const remaining = limit - visited;
-      if (remaining <= 0) { limited = true; return []; }
-      const result = await this.io.listDirectories(base,remaining,signal);
+    // All enumerated directory names consume the same shared visit budget.
+    const consume = (result:Result<{readonly names:readonly string[];readonly truncated:boolean;readonly visited?:number}>):readonly string[] => {
       if (!result.ok) {
-        if (result.error.code === "PATH_MISSING") successfulInputs++;
+        if (result.error.code === "SCAN_DIRECTORY_LIMIT") limited = true;
+        else if (result.error.code === "PATH_MISSING") successfulInputs++;
         else { failedInputs++; pathFailure(diagnostics,result.error.code,"Installation scan root unavailable."); }
         return [];
       }
       successfulInputs++;
-      visited += result.value.names.length;
+      visited += result.value.visited??result.value.names.length;
       if (result.value.truncated) limited = true;
       return [...result.value.names].sort((a,b) => a.localeCompare(b));
     };
-    const direct = async (base: string, origin: Candidate["origin"]): Promise<void> => {
-      for (const name of await list(base)) {
+    const list = async (base: string):Promise<readonly string[]> => {
+      if(signal.aborted)return [];
+      const remaining=limit-visited;
+      if(remaining<=0){limited=true;return [];}
+      return consume(await this.io.listDirectories(base,remaining,signal));
+    };
+    const direct = (base: string, origin: Candidate["origin"], names:readonly string[]):void => {
+      for (const name of names) {
         const product = origin === "toolbox" ? toolboxProduct(name) : installProduct(name);
         if (product) add(product,child(base,name),origin);
       }
@@ -153,20 +156,34 @@ export class JetBrainsDiscovery implements HistorySourceDiscovery, InstallationD
         if (!programRoots.includes(path)) programRoots.push(path);
       }
       const local = this.io.normalizeLocalPath(this.knownRoots.value.local);
-      // Check modern Toolbox installs before the potentially broad legacy layout.
-      if (local) await direct(child(local,"Programs"),"toolbox");
+      // Keep fixed-root traversal order and its shared budget. Native grouping
+      // compiles once but still opens and closes each root independently.
+      const fixed:{base:string;origin:Candidate["origin"]}[]=[];
+      if(local)fixed.push({base:child(local,"Programs"),origin:"toolbox"});
       else { failedInputs++; diagnostics.push(diagnostic("ROOT_UNKNOWN","User installation root unavailable.")); }
       if (!programRoots.length) { failedInputs++; diagnostics.push(diagnostic("ROOT_UNKNOWN","System installation roots unavailable.")); }
-      for (const base of programRoots) {
-        const checked = await this.io.check(base,"directory",signal);
-        if (checked.availability === "exists") checkedProgramRoots.push(checked);
-        else if (checked.availability !== "missing") { failedInputs++; diagnostics.push(diagnostic(checked.reason,"System installation root identity unavailable.")); }
-        await direct(child(base,"JetBrains"),"standard");
-        await direct(child(base,"Android"),"standard");
+      const checks=await mapBounded(programRoots,signal,base=>this.io.check(base,"directory",signal));
+      for(const checked of checks){
+        if(checked.availability==="exists")checkedProgramRoots.push(checked);
+        else if(checked.availability!=="missing"){failedInputs++;diagnostics.push(diagnostic(checked.reason,"System installation root identity unavailable."));}
       }
-      if (local) {
-        const legacy = child(local,"JetBrains","Toolbox","apps");
-        for (const name of await list(legacy)) {
+      for(const base of programRoots)fixed.push({base:child(base,"JetBrains"),origin:"standard"},{base:child(base,"Android"),origin:"standard"});
+      const legacy=local?child(local,"JetBrains","Toolbox","apps"):undefined;
+      const paths=[...fixed.map(x=>x.base),...(legacy?[legacy]:[])];
+      const listed: (readonly string[])[]=[];
+      if(this.io.listDirectoriesGroup){
+        for(let i=0;i<paths.length&&!signal.aborted;i+=8){
+          const group=paths.slice(i,i+8),remaining=limit-visited;
+          if(remaining<=0){limited=true;break;}
+          const results=await this.io.listDirectoriesGroup(group,remaining,signal);
+          for(const result of results)listed.push(consume(result));
+        }
+      }else{
+        for(const base of paths)listed.push(await list(base));
+      }
+      for(let i=0;i<fixed.length;i++){const item=fixed[i]!;direct(item.base,item.origin,listed[i]??[]);}
+      if (legacy) {
+        for (const name of listed[fixed.length]??[]) {
           const product = toolboxProduct(name);
           if (!product) continue;
           const productRoot = child(legacy,name);

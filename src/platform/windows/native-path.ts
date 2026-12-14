@@ -41,6 +41,8 @@ export const WINDOWS_NATIVE_SOURCE =
 "    static extern int NtCreateFile(out IntPtr handle, uint access, ref ObjectAttributes attributes, out IoStatus io, IntPtr allocationSize, uint fileAttributes, uint share, uint disposition, uint options, IntPtr ea, uint eaLength);\n" +
 "    [DllImport(\"ntdll.dll\")]\n" +
 "    static extern uint RtlNtStatusToDosError(int status);\n" +
+"    [DllImport(\"ntdll.dll\")]\n" +
+"    static extern int NtSetInformationFile(SafeFileHandle file,out IoStatus io,IntPtr buffer,uint size,int cls);\n" +
 "    [DllImport(\"kernel32.dll\", SetLastError=true)]\n" +
 "    [return: MarshalAs(UnmanagedType.Bool)]\n" +
 "    static extern bool SetFileInformationByHandle(SafeFileHandle h,int cls,IntPtr buffer,uint size);\n" +
@@ -211,7 +213,7 @@ export const WINDOWS_NATIVE_SOURCE =
 "        }\n" +
 "    }\n" +
 "    // These fixed-name operations are used only by the plugin's own SettingsFile port.\n" +
-"    const string SettingsName=\"ide-hub-settings-v1.json\", SettingsLock=\"ide-hub-settings.lock\";\n" +
+"    const string SettingsName=\"ide-hub-settings-v1.json\", SettingsLock=\"ide-hub-settings.lock\", CacheName=\"ide-hub-project-cache-v1.json\", CacheLock=\"ide-hub-project-cache.lock\";\n" +
 "    const int SettingsLimit=1048576;\n" +
 "    const uint DeleteAccess=0x10000, WriteData=2, FileCreate=2, NonDirectory=0x40, DeleteOnClose=0x1000;\n" +
 "    // Launch support is intentionally narrower than discovery.\n" +
@@ -231,9 +233,9 @@ export const WINDOWS_NATIVE_SOURCE =
 "            if(CheckHandle(held[i],(attrs&AttrDirectory)!=0)!=identities[start+i])throw Error(\"OBJECT_CHANGED\");\n" +
 "        }\n" +
 "    }\n" +
-"    public string ReadSettings() {\n" +
+"    public string ReadSettings(bool cache) {\n" +
 "        if(disposed)throw Error(\"HANDLE_CLOSED\");\n" +
-"        try{using(var file=Child(SettingsName,false,true)){return file.Read(SettingsLimit);}}\n" +
+"        try{using(var file=Child(cache?CacheName:SettingsName,false,true)){return file.Read(SettingsLimit);}}\n" +
 "        catch(IdeHubPathException e){if(e.Code==\"PATH_MISSING\")return null;throw;}\n" +
 "    }\n" +
 "    static void MarkDelete(SafeFileHandle file) {\n" +
@@ -241,32 +243,39 @@ export const WINDOWS_NATIVE_SOURCE =
 "        try{Marshal.WriteByte(b,1);if(!SetFileInformationByHandle(file,4,b,1))throw Error(\"SETTINGS_TEMP_CLEANUP_FAILED\");}\n" +
 "        finally{Marshal.FreeHGlobal(b);}\n" +
 "    }\n" +
-"    void RenameSettings(SafeFileHandle file,bool replace) {\n" +
-"        byte[] name=Encoding.Unicode.GetBytes(SettingsName);\n" +
+"    void RenameSettings(SafeFileHandle file,bool replace,bool cache) {\n" +
+"        byte[] name=Encoding.Unicode.GetBytes(cache?CacheName:SettingsName);\n" +
 "        int rootOffset=IntPtr.Size==8?8:4, lenOffset=rootOffset+IntPtr.Size, nameOffset=lenOffset+4;\n" +
-"        int size=Math.Max(nameOffset+name.Length,IntPtr.Size==8?24:16);\n" +
+"        // FILE_RENAME_INFORMATION: allocate the native struct plus the UTF-16 name bytes.\n" +
+"        int size=(IntPtr.Size==8?24:16)+name.Length;\n" +
 "        IntPtr b=Marshal.AllocHGlobal(size);\n" +
 "        try{\n" +
 "            for(int i=0;i<size;i++)Marshal.WriteByte(b,i,0);\n" +
 "            Marshal.WriteByte(b,replace?(byte)1:(byte)0);\n" +
-"            Marshal.WriteIntPtr(b,rootOffset,final.DangerousGetHandle());\n" +
+"            // Native same-directory rename: NULL RootDirectory + a fixed simple name\n" +
+"            // is relative to the source file parent, not the process working directory.\n" +
+"            // The temp was opened relative to the retained, checked settings directory.\n" +
+"            Marshal.WriteIntPtr(b,rootOffset,IntPtr.Zero);\n" +
 "            Marshal.WriteInt32(b,lenOffset,name.Length);\n" +
 "            Marshal.Copy(name,0,IntPtr.Add(b,nameOffset),name.Length);\n" +
-"            if(!SetFileInformationByHandle(file,3,b,(uint)size))throw Error(\"SETTINGS_RENAME_FAILED\");\n" +
+"            IoStatus io;\n" +
+"            const int FileRenameInformation=10;\n" +
+"            int status=NtSetInformationFile(file,out io,b,(uint)size,FileRenameInformation);\n" +
+"            if(status!=0)throw Error(\"SETTINGS_RENAME_FAILED\");\n" +
 "            GC.KeepAlive(final);\n" +
 "        }finally{Marshal.FreeHGlobal(b);}\n" +
 "    }\n" +
-"    public void ReplaceSettings(bool expectedExists,string expected,string content) {\n" +
+"    public void ReplaceSettings(bool expectedExists,string expected,string content,bool cache) {\n" +
 "        if(disposed)throw Error(\"HANDLE_CLOSED\");\n" +
 "        if(String.IsNullOrEmpty(content)||content.Length>1398104|| (expected==null||expected.Length>1398104||(!expectedExists&&expected.Length!=0)))throw Error(\"SETTINGS_TOO_LARGE\");\n" +
 "        byte[] bytes=Convert.FromBase64String(content);\n" +
 "        if(bytes.Length>SettingsLimit)throw Error(\"SETTINGS_TOO_LARGE\");\n" +
 "        // Create-only lock with delete-on-close coordinates all cooperating writers.\n" +
 "        // A pre-existing lock (including a link) never gets opened or overwritten.\n" +
-"        using(var gate=OpenRelative(final,SettingsLock,WriteData|DeleteAccess,0,FileCreate,NonDirectory|DeleteOnClose)){\n" +
+"        using(var gate=OpenRelative(final,cache?CacheLock:SettingsLock,WriteData|DeleteAccess,0,FileCreate,NonDirectory|DeleteOnClose)){\n" +
 "            CheckHandle(gate,false);\n" +
-"            if(!String.Equals(ReadSettings(),expectedExists?expected:null,StringComparison.Ordinal))throw Error(\"SETTINGS_CONFLICT\");\n" +
-"            string name=\"ide-hub-settings-\"+Guid.NewGuid().ToString(\"N\")+\".tmp\";\n" +
+"            if(!String.Equals(ReadSettings(cache),expectedExists?expected:null,StringComparison.Ordinal))throw Error(\"SETTINGS_CONFLICT\");\n" +
+"            string name=(cache?\"ide-hub-project-cache-\":\"ide-hub-settings-\")+Guid.NewGuid().ToString(\"N\")+\".tmp\";\n" +
 "            using(var temp=OpenRelative(final,name,WriteData|DeleteAccess,0,FileCreate,NonDirectory)){\n" +
 "                bool renamed=false;\n" +
 "                try{\n" +
@@ -278,9 +287,9 @@ export const WINDOWS_NATIVE_SOURCE =
 "                    // Re-read the current fixed file under the cooperative lock.\n" +
 "                    // Rename is relative to the same retained directory, never follows\n" +
 "                    // the destination name as a file to be written.\n" +
-"                    if(!String.Equals(ReadSettings(),expectedExists?expected:null,StringComparison.Ordinal))throw Error(\"SETTINGS_CONFLICT\");\n" +
+"                    if(!String.Equals(ReadSettings(cache),expectedExists?expected:null,StringComparison.Ordinal))throw Error(\"SETTINGS_CONFLICT\");\n" +
 "                    Recheck();\n" +
-"                    RenameSettings(temp,expectedExists);\n" +
+"                    RenameSettings(temp,expectedExists,cache);\n" +
 "                    renamed=true;\n" +
 "                }catch{if(!renamed){try{MarkDelete(temp);}catch{Console.Error.WriteLine(\"SETTINGS_TEMP_CLEANUP_FAILED\");}}throw;}\n" +
 "            }\n" +

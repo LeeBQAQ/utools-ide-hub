@@ -7,10 +7,12 @@ function option(value:string,label:string):HTMLOptionElement{const o=make("optio
 const bridge:HubBridge|undefined=window.ideHub;
 const products=bridge?.products()??[];
 const name=(id:string)=>products.find(p=>p.id===id)?.name??id;
-const version=(v:Version)=>v==="unknown"?"版本未知":v.major+"."+v.minor+"."+v.patch+(v.channel==="eap"?" EAP":"");
+const version=(v:Version)=>v==="unknown"?"版本未知":v.major+"."+v.minor+"."+v.patch+(v.revision===undefined?"":"."+v.revision)+(v.channel==="eap"?" EAP":"");
 const date=(v:number|null|undefined)=>v==null||!Number.isFinite(v)||v>8.64e15?"时间未知":new Date(v).toLocaleString("zh-CN",{year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit"});
 const copy=<T>(v:T):T=>JSON.parse(JSON.stringify(v)) as T;
 const q=el<HTMLInputElement>("query"),productFilter=el<HTMLSelectElement>("product-filter"),hideMissing=el<HTMLInputElement>("hide-missing"),list=el<HTMLUListElement>("project-list"),dialog=el<HTMLDialogElement>("modal");
+let uiEnterAt=performance.now(),firstVisible=false,firstSearch=true,uiLogCount=0;
+function uiPerf(stage:string,start:number,metrics:Readonly<Record<string,number|boolean>>={}):void{if(uiLogCount++>=100)return;try{console.info("[IDEHub:perf] "+JSON.stringify({stage,ms:Math.round(Math.max(0,performance.now()-start)*100)/100,session:lifecycle.session,...metrics}));}catch{/* diagnostics only */}}
 let lifecycle:Lifecycle={active:false,feature:"openProjects",session:0,ready:false};
 let page:"projects"|"settings"="projects",snapshot:HubSearch|undefined,selectedId:string|undefined,limit=100,renderKey="",settingsKey="";
 let current:SettingsView|undefined,draft:SettingsV1|undefined,dirty=false,busy=false;
@@ -49,19 +51,27 @@ async function task<T>(fn:()=>Promise<Result<T>>,onSuccess:(v:T)=>void):Promise<
 }
 function scanText(s:HubSearch):string{
   const p=s.progress;
-  return (p.status==="scanning"?"正在扫描…":p.status==="completed"?"扫描完成":p.status==="failed"?"扫描存在失败或部分结果":"等待扫描")+" · 成功 "+p.succeeded+" / 失败 "+p.failed+" / 待处理 "+p.pending+" · 安装发现 "+({complete:"完成",partial:"部分成功",failed:"失败",cancelled:"取消",pending:"等待"}[s.installationStatus])+" · 展示快照安装 "+({complete:"完成",partial:"部分成功",failed:"失败",cancelled:"取消",pending:"等待"}[s.snapshotInstallationStatus])+(s.stale?" · 旧快照，仅供查看":"");
+  return (p.status==="scanning"?"正在扫描…":p.status==="completed"?"扫描完成":p.status==="failed"?"扫描存在失败或部分结果":"等待扫描")+" · 成功 "+p.succeeded+" / 失败 "+p.failed+" / 待处理 "+p.pending+" · 安装发现 "+({complete:"完成",partial:"部分成功",failed:"失败",cancelled:"取消",pending:"等待"}[s.installationStatus])+" · 展示快照安装 "+({complete:"完成",partial:"部分成功",failed:"失败",cancelled:"取消",pending:"等待"}[s.snapshotInstallationStatus])+(s.fromDiskCache?" · 本地缓存，仅供查看":s.stale?" · 旧快照，仅供查看":"");
 }
 function readSearch():void{
   if(!bridge||!active())return;
+  const searchAt=performance.now();
   const result=bridge.search(q.value,{hideMissing:hideMissing.checked,...(productFilter.value?{productId:productFilter.value}:{})});
   if(!result.ok){report(result);return;}
   snapshot=result.value;
+  if(firstSearch){firstSearch=false;uiPerf("ui.firstSearch",searchAt,{projects:snapshot.projects.length,diskCache:snapshot.fromDiskCache===true});}
   const status=scanText(snapshot);el("scan-status").textContent=status;el("settings-progress").textContent=status;
-  if(page==="projects")renderProjects();
+  if(page==="projects"){
+    const renderAt=performance.now();renderProjects();
+    if(!firstVisible&&snapshot.projects.length){firstVisible=true;const session=lifecycle.session,projects=snapshot.projects.length,diskCache=snapshot.fromDiskCache===true,enteredAt=uiEnterAt;
+      uiPerf("ui.firstRowsRender",renderAt,{projects,diskCache});uiPerf("ui.firstRowsSinceEnter",enteredAt,{projects,diskCache});
+      requestAnimationFrame(()=>requestAnimationFrame(()=>{if(active(session))uiPerf("ui.firstRowsFrame",enteredAt,{projects,diskCache});}));
+    }
+  }
   if(page==="settings")renderDiagnostics();
 }
 function selected():ProjectItem|undefined{return snapshot?.projects.find(p=>p.id===selectedId);}
-function availability(p:ProjectItem):string{return p.availability==="exists"?"目录可用":p.availability==="missing"?"目录已缺失":"状态未知"+(p.availabilityReason?" · "+p.availabilityReason:"");}
+function availability(p:ProjectItem):string{return p.availability==="exists"?(snapshot?.stale?"上次目录可用":"目录可用"):p.availability==="missing"?(snapshot?.stale?"上次目录缺失":"目录已缺失"):"状态未知"+(p.availabilityReason?" · "+p.availabilityReason:"");}
 function launchReason(p:ProjectItem):string{
   if(snapshot?.stale)return "快照已过期，请重新扫描。";
   if(p.availabilityReason==="PATH_IDENTITY_COLLISION")return "路径变体身份冲突，禁止启动："+(p.pathVariants??[]).join("；");
@@ -191,6 +201,7 @@ function renderDiagnostics():void{
   if(page!=="settings")return;
   const box=el("diagnostics"),fragment=document.createDocumentFragment();
   for(const d of snapshot?.diagnostics??[])fragment.append(diagnosticLine(d));
+  for(const i of installations.filter(i=>i.validationStatus==="invalid"))fragment.append(make("p","无效安装 · "+name(i.productId)+" · "+i.discoverySource+" · "+i.installRoot,"muted"));
   if(!fragment.childNodes.length)fragment.append(make("p","当前无全局诊断。","muted"));
   box.replaceChildren(fragment);
 }
@@ -216,7 +227,9 @@ function renderSettings(force=false):void{
   if(!srcFrag.childNodes.length)srcFrag.append(make("p","暂无历史来源。","muted"));srcBox.replaceChildren(srcFrag);
   const instBox=el("installations"),instFrag=document.createDocumentFragment();
   if(snapshot?.installationStatus==="pending")instFrag.append(make("p","安装发现尚未完成，可能显示旧快照候选，仅供查看。","muted"));
-  for(const i of installations){
+  const candidates=installations.filter(i=>i.validationStatus!=="invalid");
+  const invalidCount=installations.length-candidates.length;
+  for(const i of candidates){
     const row=make("article",undefined,"setting-item"),status=i.validationStatus==="verified"?"已确认":i.validationStatus==="needsConfirmation"?"待确认":"无效";
     row.append(make("strong",name(i.productId)+" · "+version(i.version)),make("p",status+" · "+i.discoverySource,i.validationStatus==="verified"?"status-ok":"status-warn"),make("p",i.installRoot,"muted"),make("p",i.launcherPath,"muted"));
     const actions=make("div",undefined,"item-actions");
@@ -226,10 +239,12 @@ function renderSettings(force=false):void{
   for(const binding of draft.manualInstallations){
     const row=make("article",undefined,"setting-item");row.append(make("strong","已保存确认 · "+name(binding.productId)),make("p",binding.installRoot,"muted"),btn("撤销确认",()=>{if(!draft)return;mark({...draft,manualInstallations:draft.manualInstallations.filter(i=>i.productId!==binding.productId||i.installRoot!==binding.installRoot)});},!enabled));instFrag.append(row);
   }
-  if(!instFrag.childNodes.length)instFrag.append(make("p","暂无安装候选。","muted"));instBox.replaceChildren(instFrag);
+  if(!candidates.length&&!draft.manualInstallations.length)instFrag.append(make("p","暂无安装候选。","muted"));
+  if(invalidCount)instFrag.append(make("p","已隐藏 "+invalidCount+" 个无效安装，详见扫描诊断。","muted"));
+  instBox.replaceChildren(instFrag);
   const defaults=el("defaults"),defFrag=document.createDocumentFragment();
   for(const p of products){
-    if(!installations.some(i=>i.productId===p.id)&&!draft.preferencesByProduct[p.id])continue;
+    if(!candidates.some(i=>i.productId===p.id)&&!draft.preferencesByProduct[p.id])continue;
     const row=make("label",undefined,"default-row"),select=chooseOptions(p.id,draft.preferencesByProduct[p.id]);select.disabled=!enabled;
     select.addEventListener("change",()=>{if(!draft)return;const pref={...draft.preferencesByProduct};if(select.value)pref[p.id]=select.value;else delete pref[p.id];mark({...draft,preferencesByProduct:pref});});row.append(make("span",p.name),select);defFrag.append(row);
   }
@@ -303,12 +318,17 @@ document.addEventListener("keydown",event=>{
   else if(event.key==="Enter"&&!event.repeat){event.preventDefault();if(queryTimer!==undefined){window.clearTimeout(queryTimer);queryTimer=undefined;readSearch();}void openSelected();}
 });
 function onLifecycle(event:Lifecycle):void{
+  const newEntry=event.active&&event.session!==lifecycle.session;
+  if(newEntry){uiEnterAt=performance.now();firstVisible=false;firstSearch=true;uiLogCount=0;}
   if(dirty)discardedDraft=true;
   stopPolling();if(dialog.open)dialog.close();lifecycle=event;busy=false;dirty=false;current=undefined;draft=undefined;settingsKey="";renderKey="";message("");
+  if(newEntry)uiPerf("ui.enter",uiEnterAt);
   const host=el("host-state");
   host.textContent=event.error?(errorText[event.error]??event.error):!event.active?"等待进入 uTools 插件…":!event.ready?"正在初始化本地设置…":"工程预览 · "+(!bridge?.info().settingsWriteEnabled?"设置只读 · ":"")+(bridge?.info().launchEnabled?"启动可用":"真实启动待联合 Review 解锁");
   if(!event.active||!event.ready){updateButtons();return;}
-  loadSettings(true);switchPage(event.feature==="manageSources"?"settings":"projects");
+  uiPerf("ui.readySinceEnter",uiEnterAt);
+  const settingsAt=performance.now();loadSettings(true);uiPerf("ui.settingsView",settingsAt);
+  const pageAt=performance.now();switchPage(event.feature==="manageSources"?"settings":"projects");uiPerf("ui.pageSwitch",pageAt);
   const info=bridge?.info();el("runtime").textContent=info?"Node "+info.node+" · Electron "+info.electron+" · "+info.platform+"/"+info.arch:"";
   if(discardedDraft){message("上一个宿主会话结束，未保存草稿已丢弃。");discardedDraft=false;}
   startPolling();updateButtons();

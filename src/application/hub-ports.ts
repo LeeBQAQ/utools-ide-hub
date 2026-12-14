@@ -24,15 +24,23 @@ export interface HubScanner {
   scan(settings: SettingsV1, signal: AbortSignal, observer: ScanObserver): Promise<HubScanResult>;
 }
 export type SettingsLoad = { readonly settings: SettingsV1; readonly writable: boolean; readonly resettable:boolean; readonly diagnostic?: ScanDiagnostic };
+/** Cache is an untrusted display projection, not an authorization store. */
+export interface CachedProjects {readonly settingsKey:string;readonly projects:readonly ProjectItem[]}
+export interface ProjectCache {
+  settingsKey(settings:SettingsV1):string;
+  read():Promise<CachedProjects|undefined>;
+  write(settings:SettingsV1,projects:readonly ProjectItem[],signal:AbortSignal):Promise<void>;
+}
 export interface HubSettingsStore {
   load(): Promise<SettingsLoad>;
-  save(next: SettingsV1): Promise<Result<true>>;
-  reset(confirmed: boolean): Promise<Result<true>>;
+  save(next: SettingsV1, signal: AbortSignal): Promise<Result<true>>;
+  reset(confirmed: boolean, signal: AbortSignal): Promise<Result<true>>;
 }
 /** Port is bound to the plugin-local directory at construction. No filename input. */
 export interface SettingsFile {
   read(): Promise<Result<string | null>>;
-  replace(expected: string | null, content: string): Promise<Result<true>>;
+  /** Session cancellation applies until physical helper start; after start report the actual outcome. */
+  replace(expected: string | null, content: string, signal: AbortSignal): Promise<Result<true>>;
 }
 export interface LaunchAuthorization {
   readonly installation: IdeInstallation;

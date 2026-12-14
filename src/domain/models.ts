@@ -1,6 +1,6 @@
 /** Domain contracts; no platform or host dependencies. */
 export type ProductId = string;
-export type Version = { readonly major: number; readonly minor: number; readonly patch: number; readonly channel: "stable" | "eap" } | "unknown";
+export type Version = { readonly major: number; readonly minor: number; readonly patch: number; readonly revision?: number; readonly channel: "stable" | "eap" } | "unknown";
 export type Availability = "exists" | "missing" | "unknown";
 export interface IdeProduct {
   readonly id: ProductId;

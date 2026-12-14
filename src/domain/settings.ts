@@ -5,7 +5,7 @@ const record = (v:unknown): v is Record<string,unknown> => typeof v==="object" &
 const text = (v:unknown,max=2048): v is string => typeof v==="string" && v.length>0 && v.length<=max && !/[\x00-\x1f]/.test(v);
 const identity = (v:unknown):v is string => typeof v==="string" && /^[0-9a-f]{48}$/.test(v);
 const product = (v:unknown):v is string => text(v,64) && /^[a-z][a-z0-9-]*$/.test(v);
-const version = (v:unknown):v is Version => v==="unknown" || record(v) && ["major","minor","patch"].every(k=>typeof v[k]==="number" && Number.isInteger(v[k]) && Number(v[k])>=0 && Number(v[k])<=9999) && (v.channel==="stable"||v.channel==="eap");
+const version = (v:unknown):v is Version => v==="unknown" || record(v) && ["major","minor","patch"].every(k=>typeof v[k]==="number" && Number.isInteger(v[k]) && Number(v[k])>=0 && Number(v[k])<=9999) && (v.revision===undefined||typeof v.revision==="number"&&Number.isInteger(v.revision)&&v.revision>=0&&v.revision<=9999) && (v.channel==="stable"||v.channel==="eap");
 const array = (v:unknown):v is unknown[] => Array.isArray(v) && v.length<=MAX_ITEMS;
 const bad = (code:string,message:string):Result<SettingsV1> => ({ok:false,error:{code,message}});
 export function defaultSettings():SettingsV1 {
@@ -21,7 +21,7 @@ export function decodeSettings(v:unknown):Result<SettingsV1> {
   const ids=new Set<string>();
   for (const s of v.manualSources) {
     if (!record(s)||!text(s.id)||!product(s.productId)||!version(s.version)||!text(s.xmlPath,1024)||s.origin!=="manual"||typeof s.enabled!=="boolean"||(s.preferredInstallationId!==undefined&&!text(s.preferredInstallationId))||ids.has(s.id)) return bad("SETTINGS_CORRUPT","Invalid manual source.");
-    ids.add(s.id);manualSources.push({id:s.id,productId:s.productId,version:s.version==="unknown"?"unknown":{major:s.version.major,minor:s.version.minor,patch:s.version.patch,channel:s.version.channel},xmlPath:s.xmlPath,origin:"manual",enabled:s.enabled,...(s.preferredInstallationId===undefined?{}:{preferredInstallationId:s.preferredInstallationId})});
+    ids.add(s.id);manualSources.push({id:s.id,productId:s.productId,version:s.version==="unknown"?"unknown":{major:s.version.major,minor:s.version.minor,patch:s.version.patch,...(s.version.revision===undefined?{}:{revision:s.version.revision}),channel:s.version.channel},xmlPath:s.xmlPath,origin:"manual",enabled:s.enabled,...(s.preferredInstallationId===undefined?{}:{preferredInstallationId:s.preferredInstallationId})});
   }
   const manualInstallations:ManualInstallation[]=[];
   const installations=new Set<string>();

@@ -37,12 +37,14 @@ try {
       "src/application/discovery-ports.ts",
       "src/application/hub-ports.ts",
       "src/application/ide-hub.ts",
+      "src/application/performance.ts",
       "src/domain/projects.ts",
       "src/domain/settings.ts",
       "src/host/utools/application-scan.ts",
       "src/host/utools/application.ts",
       "src/host/utools/preload.ts",
       "src/infrastructure/settings-store.ts",
+      "src/infrastructure/project-cache.ts",
       "src/platform/windows/launcher.ts",
       "src/platform/windows/local-access.ts",
       "src/platform/windows/native-path.ts",
@@ -56,7 +58,7 @@ try {
     assert.equal(outputs.length,1);
     const runtimeImports=outputs[0].imports;
     assert(runtimeImports.every(i=>i.external===true&&i.kind==="require-call"),"Unexpected runtime import type");
-    assert.deepEqual([...new Set(runtimeImports.map(i=>i.path))].sort(),platform==="node"?["node:child_process","node:path"]:[]);
+    assert.deepEqual([...new Set(runtimeImports.map(i=>i.path))].sort(),platform==="node"?["node:child_process","node:crypto","node:path"]:[]);
     assert.equal(result.outputFiles.length,1);
     fs.writeFileSync(path.join(stage,name),result.outputFiles[0].contents,{flag:"wx"});
     console.log("Bundle input verified: "+entry+"; "+Object.keys(result.metafile.inputs).length+" inputs; runtime imports "+JSON.stringify([...new Set(runtimeImports.map(i=>i.path))]));

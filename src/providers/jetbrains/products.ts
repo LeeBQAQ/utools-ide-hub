@@ -26,9 +26,9 @@ export function productByCode(code: unknown): ProductDefinition | undefined {
 }
 export function parseVersion(value: unknown, suffix: unknown = ""): Version {
   if (typeof value !== "string" || typeof suffix !== "string") return "unknown";
-  const match = /^(\d{1,4})\.(\d{1,4})(?:\.(\d{1,4}))?(?:\s*[- ]?\s*(EAP|Preview|Canary|Beta|RC)(?:\s*\d+)?)?$/i.exec(value.trim());
+  const match = /^(\d{1,4})\.(\d{1,4})(?:\.(\d{1,4})(?:\.(\d{1,4}))?)?(?:\s*[- ]?\s*(EAP|Preview|Canary|Beta|RC)(?:\s*\d+)?)?$/i.exec(value.trim());
   if (!match || (suffix.trim() && !/^(EAP|Preview|Canary|Beta|RC)(?:\s*\d+)?$/i.test(suffix.trim()))) return "unknown";
-  return { major: Number(match[1]), minor: Number(match[2]), patch: Number(match[3] ?? 0), channel: match[4] || suffix.trim() ? "eap" : "stable" };
+  return { major: Number(match[1]), minor: Number(match[2]), patch: Number(match[3] ?? 0), ...(match[4] === undefined ? {} : { revision: Number(match[4]) }), channel: match[5] || suffix.trim() ? "eap" : "stable" };
 }
 export function configProduct(name: string, family: ProductDefinition["configFamily"]): { product: ProductDefinition; version: Version } | undefined {
   for (const p of PRODUCTS) {

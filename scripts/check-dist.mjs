@@ -59,9 +59,9 @@ export function validateDist(root = "dist") {
   assert(/LAUNCH_ENABLED\s*=\s*false\b/.test(pre),"Engineering launch gate must remain disabled");
   assert(/SETTINGS_WRITE_ENABLED\s*=\s*false\b/.test(pre),"Engineering settings-write gate must remain disabled");
   const imports=[...pre.matchAll(/\brequire\s*\(\s*["']([^"']+)["']\s*\)/g)].map(m=>m[1]);
-  assert.deepEqual([...new Set(imports)].sort(),["node:child_process","node:path"]);
+  assert.deepEqual([...new Set(imports)].sort(),["node:child_process","node:crypto","node:path"]);
   const ui=fs.readFileSync(path.join(root,"ui.js"),"utf8");
-  assert(!/\brequire\s*\(|\bnode:child_process\b|\bnode:path\b/.test(ui),"Renderer must not load Node modules");
+  assert(!/\brequire\s*\(|\bnode:child_process\b|\bnode:path\b|\bnode:crypto\b/.test(ui),"Renderer must not load Node modules");
   console.log("Artifact check passed: nine regular files, exact copied runtime licenses/resources, manifest, CSP, PNG, JS syntax, bridge markers and engineering launch gate; not a security proof.");
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) validateDist();

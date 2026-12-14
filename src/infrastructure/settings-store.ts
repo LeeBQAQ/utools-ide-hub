@@ -30,24 +30,27 @@ export class LocalSettingsStore implements HubSettingsStore {
     this.writable=this.resettable=true;
     return {settings:decoded.value,writable:true,resettable:true};
   });}
-  private async write(next:SettingsV1):Promise<Result<true>>{
+  private async write(next:SettingsV1,signal:AbortSignal):Promise<Result<true>>{
+    if(signal.aborted)return failure("CANCELLED","Settings operation cancelled before writing.");
     const checked=decodeSettings(next);
     if(!checked.ok)return checked;
     const content=JSON.stringify(checked.value,null,2)+"\n";
     if(new TextEncoder().encode(content).length>SETTINGS_MAX_BYTES)return failure("SETTINGS_TOO_LARGE","Settings exceed the size limit.");
-    const result=await this.file.replace(this.expected,content).catch(()=>failure("SETTINGS_SAVE_UNCERTAIN","Settings commit status unknown."));
+    const result=await this.file.replace(this.expected,content,signal).catch(()=>failure("SETTINGS_SAVE_UNCERTAIN","Settings commit status unknown."));
     if(result.ok){this.expected=content;this.writable=this.resettable=true;}
     // Conflict cannot be resolved by blindly overwriting the external version.
     if(!result.ok&&(result.error.code==="SETTINGS_CONFLICT"||result.error.code==="SETTINGS_SAVE_UNCERTAIN")){this.writable=this.resettable=false;}
     return result;
   }
-  save(next:SettingsV1):Promise<Result<true>>{return this.serial(async()=>{
+  save(next:SettingsV1,signal:AbortSignal):Promise<Result<true>>{return this.serial(async()=>{
+    if(signal.aborted)return failure("CANCELLED","Settings operation cancelled before writing.");
     if(!this.loaded||!this.writable)return failure("SETTINGS_READ_ONLY","Settings are read-only.");
-    return this.write(next);
+    return this.write(next,signal);
   });}
-  reset(confirmed:boolean):Promise<Result<true>>{return this.serial(async()=>{
+  reset(confirmed:boolean,signal:AbortSignal):Promise<Result<true>>{return this.serial(async()=>{
+    if(signal.aborted)return failure("CANCELLED","Settings operation cancelled before writing.");
     if(confirmed!==true)return failure("CONFIRMATION_REQUIRED","Confirm reset first.");
     if(!this.loaded||!this.resettable)return failure("SETTINGS_READ_ONLY","Settings cannot be reset safely.");
-    return this.write(defaultSettings());
+    return this.write(defaultSettings(),signal);
   });}
 }

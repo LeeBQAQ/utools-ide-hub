@@ -1,6 +1,7 @@
 import { IdeHub } from "../../application/ide-hub";
 import type { ScanBudget } from "../../application/hub-ports";
 import { defaultSettings } from "../../domain/settings";
+import { LocalProjectCache } from "../../infrastructure/project-cache";
 import { LocalSettingsStore } from "../../infrastructure/settings-store";
 import { WindowsDiscoveryIO } from "../../platform/windows/local-access";
 import { WindowsProjectLauncher, spawnVerifiedProcess } from "../../platform/windows/launcher";
@@ -14,7 +15,7 @@ import { JetBrainsApplicationScanner } from "./application-scan";
 const io=new WindowsDiscoveryIO();
 /** Only preload-owned, fixed authorization requests may invoke this helper. */
 export const requestNativeConsent=(request:Parameters<WindowsDiscoveryIO["consent"]>[0],signal:AbortSignal)=>io.consent(request,signal);
-export function createIdeHub(pluginLocalDataPath:string,budget:ScanBudget,enableLaunch=false):IdeHub{
+export function createIdeHub(pluginLocalDataPath:string,budget:ScanBudget,enableLaunch=false,enableProjectCache=false):IdeHub{
   const scanner=new JetBrainsApplicationScanner(io,budget);
   const store=new LocalSettingsStore(io.settingsFile(pluginLocalDataPath));
   const launcher=new WindowsProjectLauncher(io,{
@@ -29,5 +30,5 @@ export function createIdeHub(pluginLocalDataPath:string,budget:ScanBudget,enable
       const inspected=await new JetBrainsDiscovery(io,defaultSettings(),roots).inspectManualInstallation(productId,root,signal);
       return inspected.ok?{ok:true,value:inspected.value.installation}:inspected;
     }
-  },Object.fromEntries(PRODUCTS.map(p=>[p.id,p.displayName])),value=>io.normalizeLocalPath(value));
+  },Object.fromEntries(PRODUCTS.map(p=>[p.id,p.displayName])),value=>io.normalizeLocalPath(value),enableProjectCache?new LocalProjectCache(io.settingsFile(pluginLocalDataPath,"projectCache")):undefined);
 }

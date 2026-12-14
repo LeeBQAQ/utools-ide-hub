@@ -5,6 +5,7 @@ import { failure } from "../../application/discovery-ports";
 import { PRODUCTS, productById } from "../../providers/jetbrains/products";
 import { normalizeWindowsPath } from "../../platform/windows/local-access";
 import { createIdeHub, requestNativeConsent } from "./application";
+import { enablePerformanceDiagnostics, perf } from "../../application/performance";
 import type { IdeHub } from "../../application/ide-hub";
 
 // Engineering build: activate real IDE execution only after combined review and
@@ -12,6 +13,8 @@ import type { IdeHub } from "../../application/ide-hub";
 const LAUNCH_ENABLED:boolean=false;
 const SETTINGS_WRITE_ENABLED:boolean=false; // read-only engineering preview until authorized verification
 const SCAN_BUDGET=Object.freeze({maxReadBytes:64*1024*1024,maxRecords:10_000});
+enablePerformanceDiagnostics();
+const bootAt=performance.now();
 const host=window.utools;
 let hub:IdeHub|undefined;
 let lifecycle:Lifecycle={active:false,feature:"openProjects",session:0,ready:false};
@@ -144,28 +147,35 @@ const bridge:HubBridge={
 Object.defineProperty(window,"ideHub",{value:Object.freeze(bridge),writable:false,configurable:false});
 async function enter(code:unknown):Promise<void>{
   if(code!=="openProjects"&&code!=="manageSources")return;
+  const enteredAt=performance.now();
   const session=lifecycle.session+1;
+  perf("host.enter",enteredAt,{session,pid:process.pid,reusedHub:hub!==undefined});
   sessionController.abort();sessionController=new AbortController();trustedPreview=undefined;
   hub?.suspend();
   lifecycle={active:true,feature:code,session,ready:false};
   previewSession=-1;previewToken=-1;chosenSources.clear();notify();
   try{
     if(!host)throw Error();
-    hub??=createIdeHub(host.getPluginLocalDataPath(),SCAN_BUDGET,LAUNCH_ENABLED);
+    const compositionAt=performance.now();
+    hub??=createIdeHub(host.getPluginLocalDataPath(),SCAN_BUDGET,LAUNCH_ENABLED,true);
+    perf("host.composition",compositionAt,{session});
     const h=hub;
-    await h.initialize();
-    await h.recoverSettings();
+    const initAt=performance.now();await h.initialize();perf("host.initialize",initAt,{session});
+    const recoveryAt=performance.now();await h.recoverSettings();perf("host.recoverSettings",recoveryAt,{session});
     if(!lifecycle.active||lifecycle.session!==session)return;
     h.resume();
     lifecycle={...lifecycle,ready:true};
-    const refresh=h.refresh();notify();
+    const refresh=h.refreshOnEnter();perf("host.ready",enteredAt,{session});
+    const notifyAt=performance.now();notify();perf("host.notify",notifyAt,{session});
     void refresh.catch(()=>{if(lifecycle.session===session&&lifecycle.active){lifecycle={...lifecycle,error:"REFRESH_FAILED"};notify();}});
   }catch{if(lifecycle.session===session){lifecycle={...lifecycle,ready:false,error:"HOST_INITIALIZATION_FAILED"};notify();}}
 }
 try{
   if(!host)throw Error();
   host.onPluginEnter(event=>{void enter(event?.code);});
+  perf("host.preloadReady",bootAt,{pid:process.pid});
   host.onPluginOut(()=>{
+    perf("host.out",performance.now(),{session:lifecycle.session,pid:process.pid});
     sessionController.abort();trustedPreview=undefined;
     lifecycle={...lifecycle,active:false,ready:false,session:lifecycle.session+1};
     previewSession=-1;previewToken=-1;chosenSources.clear();hub?.suspend();notify();
