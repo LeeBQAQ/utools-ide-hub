@@ -9,13 +9,13 @@ export const WINDOWS_QUERY =
 "  if($req.op -eq 'consent'){\n" +
 "    # Fixed OS-owned dialog, never an arbitrary renderer-supplied message.\n" +
 "    if($req.kind -eq 'reset'){\n" +
-"      $message='清理 IDE Hub 本地设置？此操作移除已保存来源、安装确认和偏好，不修改 IDE 历史文件。'\n" +
+"      $message='清理 IDE Hub 本地设置与展示缓存？此操作移除已保存来源、IDE 路径确认、偏好和本地项目展示缓存，不修改 IDE 历史文件或卸载软件。'\n" +
 "    } elseif($req.kind -eq 'installation'){\n" +
 "      if($req.product -isnot [string] -or $req.product -notmatch '^[a-z][a-z0-9-]{0,63}$'){return (Failed 'INVALID_OPERATION')}\n" +
 "      foreach($value in @($req.root,$req.launcher)){\n" +
 "        if($value -isnot [string] -or $value.Length -gt 1024 -or $value -match '[\\p{Cc}\\p{Cf}]'){return (Failed 'INVALID_OPERATION')}\n" +
 "      }\n" +
-"      $message=\"仅在信任此 IDE 安装时选择是。`n`n产品：$($req.product)`n目录：$($req.root)`n启动器：$($req.launcher)\"\n" +
+"      $message=\"仅在信任此 IDE 可执行路径时选择是（不会安装软件）。`n`n产品：$($req.product)`n所在目录：$($req.root)`n可执行路径：$($req.launcher)\"\n" +
 "    } else {return (Failed 'INVALID_OPERATION')}\n" +
 "    Add-Type -AssemblyName System.Windows.Forms\n" +
 "    $answer=[System.Windows.Forms.MessageBox]::Show($message,'IDE Hub - 用户确认',[System.Windows.Forms.MessageBoxButtons]::YesNo,[System.Windows.Forms.MessageBoxIcon]::Warning,[System.Windows.Forms.MessageBoxDefaultButton]::Button2)\n" +
@@ -64,10 +64,10 @@ export const WINDOWS_QUERY =
 "    }\n" +
 "    return (Reply @{entries=$entries.ToArray();truncated=$truncated;incomplete=$incomplete;successfulViews=$successfulViews;failedViews=$failedViews})\n" +
 "  }\n" +
-"  if ($req.op -notin @('check','list','read','inspect','settingsRead','settingsReplace','launchCheck')) {return (Failed 'INVALID_OPERATION')}\n" +
-"  $kind=if($req.op -in @('list','inspect','settingsRead','settingsReplace','launchCheck')){'directory'}elseif($req.op -eq 'read'){'file'}else{[string]$req.kind}\n" +
+"  if ($req.op -notin @('check','list','read','inspect','settingsRead','settingsReplace')) {return (Failed 'INVALID_OPERATION')}\n" +
+"  $kind=if($req.op -in @('list','inspect','settingsRead','settingsReplace')){'directory'}elseif($req.op -eq 'read'){'file'}else{[string]$req.kind}\n" +
 "  if($kind -notin @('file','directory')){return (Failed 'INVALID_OPERATION')}\n" +
-"  $opened=$null; $meta=$null; $exe=$null; $project=$null\n" +
+"  $opened=$null; $meta=$null; $exe=$null\n" +
 "  try {\n" +
 "    if(-not ('IdeHubNativePath' -as [type])){Add-Type -TypeDefinition $env:IDEHUB_NATIVE_SOURCE}\n" +
 "    $opened=[IdeHubNativePath]::Open([string]$req.path,($kind -eq 'directory'),($req.op -in @('read','list')))\n" +
@@ -92,11 +92,6 @@ export const WINDOWS_QUERY =
 "    $meta=$opened.Child('product-info.json',$false,$true)\n" +
 "    $exe=$opened.Child([string]$req.launcher,$false,$false)\n" +
 "    $data=$meta.Read([int]$req.limit)\n" +
-"    if($req.op -eq 'launchCheck'){\n" +
-"      $project=[IdeHubNativePath]::Open([string]$req.project,$true,$false)\n" +
-"      $opened.VerifyFixedNtfs([string]$req.path);$project.VerifyFixedNtfs([string]$req.project);$meta.Recheck();$exe.Recheck()\n" +
-"      return (Reply @{metadata=$data;rootIdentity=$opened.Identity;launcherIdentity=$exe.Identity;projectIdentity=$project.Identity;ancestors=$opened.Ancestors;volumeDevice=$opened.Device})\n" +
-"    }\n" +
 "    return (Reply @{metadata=$data;rootIdentity=$opened.Identity;ancestors=$opened.Ancestors;launcherIdentity=$exe.Identity;volumeDevice=$opened.Device})\n" +
 "  } catch {\n" +
 "    $e=$_.Exception\n" +
@@ -108,7 +103,7 @@ export const WINDOWS_QUERY =
 "    }\n" +
 "    return (Failed $code)\n" +
 "  } finally {\n" +
-"    if($project){$project.Dispose()};if($exe){$exe.Dispose()};if($meta){$meta.Dispose()};if($opened){$opened.Dispose()}\n" +
+"    if($exe){$exe.Dispose()};if($meta){$meta.Dispose()};if($opened){$opened.Dispose()}\n" +
 "  }\n" +
 "}\n" +
 "function Dispatch($req) {\n" +

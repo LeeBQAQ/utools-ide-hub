@@ -4,9 +4,9 @@ import { defaultSettings } from "../../domain/settings";
 import { LocalProjectCache } from "../../infrastructure/project-cache";
 import { LocalSettingsStore } from "../../infrastructure/settings-store";
 import { WindowsDiscoveryIO } from "../../platform/windows/local-access";
-import { WindowsProjectLauncher, spawnVerifiedProcess } from "../../platform/windows/launcher";
+import { LightweightWindowsLauncher } from "../../platform/windows/launcher";
 import { JetBrainsDiscovery } from "../../providers/jetbrains/discovery";
-import { PRODUCTS } from "../../providers/jetbrains/products";
+import { PRODUCTS, productById } from "../../providers/jetbrains/products";
 import { JetBrainsApplicationScanner } from "./application-scan";
 
 // One composition-owned physical queue; scan, probe, settings and launch share it.
@@ -18,17 +18,12 @@ export const requestNativeConsent=(request:Parameters<WindowsDiscoveryIO["consen
 export function createIdeHub(pluginLocalDataPath:string,budget:ScanBudget,enableLaunch=false,enableProjectCache=false):IdeHub{
   const scanner=new JetBrainsApplicationScanner(io,budget);
   const store=new LocalSettingsStore(io.settingsFile(pluginLocalDataPath));
-  const launcher=new WindowsProjectLauncher(io,{
-    async revalidate(installation,settings,signal){
-      const roots=await io.roots(signal);
-      return new JetBrainsDiscovery(io,settings,roots).revalidateInstallation(installation,signal);
-    }
-  },enableLaunch?spawnVerifiedProcess:undefined);
-  return new IdeHub(scanner,io,store,launcher,{
+  const launcher=new LightweightWindowsLauncher(enableLaunch,id=>productById(id)?.launcherRelativePaths[0]);
+  return new IdeHub(scanner,io,store,{launch:request=>io.foreground(request.signal,()=>launcher.launch(request)),resetPending:()=>launcher.resetPending()},{
     async inspect(productId,root,signal){
       const roots=await io.roots(signal);
       const inspected=await new JetBrainsDiscovery(io,defaultSettings(),roots).inspectManualInstallation(productId,root,signal);
       return inspected.ok?{ok:true,value:inspected.value.installation}:inspected;
     }
-  },Object.fromEntries(PRODUCTS.map(p=>[p.id,p.displayName])),value=>io.normalizeLocalPath(value),enableProjectCache?new LocalProjectCache(io.settingsFile(pluginLocalDataPath,"projectCache")):undefined);
+  },Object.fromEntries(PRODUCTS.map(p=>[p.id,p.displayName])),value=>io.normalizeLocalPath(value),enableProjectCache?new LocalProjectCache(io.settingsFile(pluginLocalDataPath,"projectCache")):undefined,enableLaunch);
 }

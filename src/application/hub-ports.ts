@@ -20,8 +20,11 @@ export interface HubScanResult {
 }
 /** Required explicit integration policy; not a silently selected new product limit. */
 export interface ScanBudget { readonly maxReadBytes:number; readonly maxRecords:number }
+export interface LaunchProjectEvidence {readonly project:ProjectItem;readonly installations:readonly IdeInstallation[]}
+export interface PreparedLaunchView extends LaunchProjectEvidence {readonly token:number}
 export interface HubScanner {
   scan(settings: SettingsV1, signal: AbortSignal, observer: ScanObserver): Promise<HubScanResult>;
+  resolveLaunch?(settings:SettingsV1,selection:ProjectItem,signal:AbortSignal,allCandidates?:boolean):Promise<Result<LaunchProjectEvidence>>;
 }
 export type SettingsLoad = { readonly settings: SettingsV1; readonly writable: boolean; readonly resettable:boolean; readonly diagnostic?: ScanDiagnostic };
 /** Cache is an untrusted display projection, not an authorization store. */
@@ -52,6 +55,8 @@ export interface LaunchAuthorization {
 }
 export interface AuthorizedLauncher {
   launch(request: LaunchAuthorization): Promise<LaunchResult>;
+  /** Release a pending handoff token on host session out/suspend. */
+  resetPending?():void;
 }
 export interface InstallationPreview {
   inspect(productId: string, root: string, signal: AbortSignal): Promise<Result<IdeInstallation>>;

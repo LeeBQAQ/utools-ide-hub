@@ -1,6 +1,6 @@
-# Third-party notices — CH04 engineering integration
+# Third-party notices — IDE Hub
 
-MIT is the approved design direction; the actual copyright holder and grant are pending confirmation. The project remains private and UNLICENSED. Do not distribute this engineering build.
+IDE Hub is licensed under the MIT License (see LICENSE). Third-party components retain their own licenses below. A fresh dependency, asset and ownership review is still required before distribution.
 
 | Dependency | Locked version | Declared license | Use |
 |---|---|---|---|

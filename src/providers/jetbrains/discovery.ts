@@ -28,12 +28,13 @@ type Candidate = {
 
 export class JetBrainsDiscovery implements HistorySourceDiscovery, InstallationDiscovery {
   constructor(private readonly io: WindowsDiscoveryAccess, private readonly settings: SettingsV1, private readonly knownRoots: Result<DiscoveryRoots>) {}
-  async discoverSources(signal: AbortSignal): Promise<SourceDiscoveryResult> {
+  async discoverSources(signal: AbortSignal,productId?:string): Promise<SourceDiscoveryResult> {
     const diagnostics: ScanDiagnostic[] = [];
     const candidates = new Map<string, HistorySource>();
     let complete = true;
     let successfulInputs = 0;
     const add = (source: HistorySource): void => {
+      if(productId!==undefined&&source.productId!==productId)return;
       const path = this.io.normalizeLocalPath(source.xmlPath);
       if (!path || !/\\recentProjects\.xml$/i.test(path) || !productById(source.productId)) {
         diagnostics.push(diagnostic("SOURCE_INVALID", "Unsupported history source path or product."));
@@ -54,6 +55,7 @@ export class JetBrainsDiscovery implements HistorySourceDiscovery, InstallationD
     } else {
       let remaining = limit;
       for (const family of ["JetBrains","Google"] as const) {
+        if(productId!==undefined&&productById(productId)?.configFamily!==family)continue;
         if (signal.aborted) break;
         const roaming = this.io.normalizeLocalPath(this.knownRoots.value.roaming);
         if (!roaming) { complete = false; diagnostics.push(diagnostic("ROOT_UNKNOWN","Configuration root unavailable.")); break; }
@@ -67,7 +69,7 @@ export class JetBrainsDiscovery implements HistorySourceDiscovery, InstallationD
           continue;
         }
         successfulInputs++;
-        remaining -= listed.value.names.length;
+        remaining -= listed.value.visited;
         if (listed.value.truncated) complete = false;
         for (const name of [...listed.value.names].sort((a,b) => a.localeCompare(b))) {
           const match = configProduct(name, family);
@@ -84,12 +86,13 @@ export class JetBrainsDiscovery implements HistorySourceDiscovery, InstallationD
     return { sources: [...candidates.values()], diagnostics, complete: status === "complete", status };
   }
 
-  async discover(signal: AbortSignal): Promise<DiscoveryResult> {
+  async discover(signal: AbortSignal,productId?:string): Promise<DiscoveryResult> {
     const diagnostics: ScanDiagnostic[] = [];
     const candidates = new Map<string, Candidate>();
     let limited = false;
     let successfulInputs = 0, failedInputs = 0;
     const add = (product: ProductDefinition, rawRoot: string, origin: Candidate["origin"], manual?: ManualInstallation, containerHint = false): void => {
+      if(productId!==undefined&&product.id!==productId)return;
       const root = this.io.normalizeLocalPath(rawRoot);
       if (!root) { failedInputs++; diagnostics.push(diagnostic("INSTALL_PATH_INVALID","Unsupported installation root.")); return; }
       const id = installationKey(product.id, root);
@@ -185,7 +188,7 @@ export class JetBrainsDiscovery implements HistorySourceDiscovery, InstallationD
       if (legacy) {
         for (const name of listed[fixed.length]??[]) {
           const product = toolboxProduct(name);
-          if (!product) continue;
+          if (!product||productId!==undefined&&product.id!==productId) continue;
           const productRoot = child(legacy,name);
           // Legacy layout: product / channel / build. Also accept an install at
           // the product root or directly under a numeric build directory.

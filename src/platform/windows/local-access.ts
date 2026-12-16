@@ -39,11 +39,10 @@ export function trustedWindowsEnvironment(bin:string):Record<string,string>|unde
   return env;
 }
 import { perf } from "../../application/performance";
-type SingleRequest = {op:"consent";kind:"reset"} | {op:"consent";kind:"installation";product:string;root:string;launcher:string} | { op: "settingsRead"; path:string; cache?:true } | { op:"settingsReplace"; path:string; cache?:true; rootIdentity:string; volumeDevice:string; expectedExists:boolean; expected:string; content:string } | { op:"launchCheck"; path:string; launcher:string; project:string; limit:number } | { op: "inspect"; path: string; launcher: string; limit: number } | { op: "roots" | "registry" } | { op: "check"; path: string; kind: PathKind } | { op: "list" | "read"; path: string; limit: number };
+type SingleRequest = {op:"consent";kind:"reset"} | {op:"consent";kind:"installation";product:string;root:string;launcher:string} | { op: "settingsRead"; path:string; cache?:true } | { op:"settingsReplace"; path:string; cache?:true; rootIdentity:string; volumeDevice:string; expectedExists:boolean; expected:string; content:string } | { op: "inspect"; path: string; launcher: string; limit: number } | { op: "roots" | "registry" } | { op: "check"; path: string; kind: PathKind } | { op: "list" | "read"; path: string; limit: number };
 type ReadRequest=Extract<SingleRequest,{op:"check"|"inspect"|"settingsRead"}> | {op:"list";path:string;limit:number};
 type Request=SingleRequest|{op:"readBatch";items:ReadRequest[]}|{op:"listGroup";paths:string[];limit:number};
 type PendingRead={request:ReadRequest;resolve:(result:Result<unknown>)=>void};
-export interface LaunchCheck extends InstallationInspection { readonly projectIdentity:string }
 type Job = () => Promise<void>;
 /** One shared bounded queue per discovery instance; release only on process close. */
 export class WindowsDiscoveryIO implements WindowsDiscoveryAccess, FileProbe {
@@ -53,6 +52,12 @@ export class WindowsDiscoveryIO implements WindowsDiscoveryAccess, FileProbe {
   private pendingReads=0;
   constructor(private readonly batchReads=true){}
   private readonly waiting: Job[] = [];
+  private readonly foregroundSignals=new WeakSet<AbortSignal>();
+  private readonly foregroundJobs=new WeakSet<Job>();
+  async foreground<T>(signal:AbortSignal,run:()=>Promise<T>):Promise<T>{
+    this.foregroundSignals.add(signal);
+    try{return await run();}finally{this.foregroundSignals.delete(signal);}
+  }
   normalizeLocalPath(value: string): string | null { return normalizeWindowsPath(value); }
   // Batch only independent read-only calls sharing exactly one cancellation signal.
   // No resident process, no launch/confirmation/write batching, no new physical slots.
@@ -95,7 +100,7 @@ export class WindowsDiscoveryIO implements WindowsDiscoveryAccess, FileProbe {
       });
     }
   }
-  private request<T>(request: Request, signal: AbortSignal, settled:()=>void=()=>{}): Promise<Result<T>> {
+  private request<T>(request: Request, signal: AbortSignal, settled:()=>void=()=>{}, canStart?:()=>boolean): Promise<Result<T>> {
     if (signal.aborted) {settled();return Promise.resolve(failure("CANCELLED", "Discovery cancelled."));}
     if (this.waiting.length >= DISCOVERY_LIMITS.candidates) {settled();return Promise.resolve(failure("IO_QUEUE_LIMIT", "Discovery queue limit reached."));}
     const queuedAt=performance.now();
@@ -110,7 +115,10 @@ export class WindowsDiscoveryIO implements WindowsDiscoveryAccess, FileProbe {
         clearTimeout(queueTimer);signal.removeEventListener("abort",cancelQueued);
         const executionAt=performance.now();
         if(timed)perf(stage+".queue",queuedAt,{active:this.active,waiting:this.waiting.length,...(request.op==="readBatch"?{items:request.items.length}:request.op==="listGroup"?{items:request.paths.length}:{})});
-        try{await this.execute<T>(request,signal,result=>{if(timed)perf(stage+".result",executionAt,{ok:result.ok});resolve(result);});}
+        try{
+          if(canStart&&!canStart()){resolve(failure("STALE_SELECTION","Selection expired before helper handoff."));return;}
+          await this.execute<T>(request,signal,result=>{if(timed)perf(stage+".result",executionAt,{ok:result.ok});resolve(result);});
+        }
         catch{resolve(failure(request.op==="settingsReplace"?"SETTINGS_SAVE_UNCERTAIN":"WINDOWS_IO_UNAVAILABLE","Windows operation failed."));}
         finally{if(timed)perf(stage+".physicalEnd",executionAt);settled();}
       };
@@ -118,7 +126,12 @@ export class WindowsDiscoveryIO implements WindowsDiscoveryAccess, FileProbe {
         const index=this.waiting.indexOf(job);
         if(index>=0){this.waiting.splice(index,1);signal.removeEventListener("abort",cancelQueued);settled();resolve(failure("IO_QUEUE_TIMEOUT","Windows operation could not obtain a slot."));}
       },TIMEOUT_MS);
-      this.waiting.push(job);signal.addEventListener("abort",cancelQueued,{once:true});
+      if(this.foregroundSignals.has(signal)){
+        this.foregroundJobs.add(job);
+        const next=this.waiting.findIndex(waiting=>!this.foregroundJobs.has(waiting));
+        if(next<0)this.waiting.push(job);else this.waiting.splice(next,0,job);
+      }else this.waiting.push(job);
+      signal.addEventListener("abort",cancelQueued,{once:true});
       if(signal.aborted)cancelQueued();
       this.pump();
     });
@@ -158,8 +171,8 @@ export class WindowsDiscoveryIO implements WindowsDiscoveryAccess, FileProbe {
       };
       const abort=():void=>stop("CANCELLED");
       const timer=setTimeout(()=>stop("IO_TIMEOUT"),request.op==="consent"?60_000:TIMEOUT_MS);
-      // Once a write helper has started, session exit must not kill it or mask its outcome.
-      // The existing timeout / protocol failure handling still reports uncertain commits.
+      // Once a write has started, session exit must not kill
+      // the helper or claim to reverse an OS action. Transport failures remain uncertain.
       if(request.op!=="settingsReplace")signal.addEventListener("abort",abort,{once:true});
       const parse=(content:string):Result<unknown>=>{
         try{
@@ -211,19 +224,20 @@ export class WindowsDiscoveryIO implements WindowsDiscoveryAccess, FileProbe {
     const checked = await this.check(value, "directory", signal);
     return checked.availability === "exists" ? { availability: "exists", identity:checked.identity } : checked;
   }
-  async listDirectories(value: string, limit: number, signal: AbortSignal): Promise<Result<{ names: readonly string[]; truncated: boolean }>> {
+  async listDirectories(value: string, limit: number, signal: AbortSignal): Promise<Result<{ names: readonly string[]; truncated: boolean; visited: number }>> {
     const path = this.normalizeLocalPath(value);
     if (!path) return failure("UNSUPPORTED_PATH", "Unsupported directory path.");
     if (!Number.isInteger(limit) || limit < 1 || limit > DISCOVERY_LIMITS.candidates) return failure("INVALID_LIMIT", "Directory limit invalid.");
     const result = await this.readRequest<{ names: string[]; truncated: boolean }>({ op: "list", path, limit }, signal);
     return this.directoryResult(result,limit);
   }
-  private directoryResult(result:Result<unknown>,limit:number):Result<{names:readonly string[];truncated:boolean}>{
+  private directoryResult(result:Result<unknown>,limit:number):Result<{names:readonly string[];truncated:boolean;visited:number}>{
     if(!result.ok)return result;
     const v=result.value as {names:unknown;truncated:unknown}|null;
     if (!Array.isArray(v?.names) || v.names.length > limit || !v.names.every(n => typeof n === "string") || typeof v.truncated !== "boolean") return failure("WINDOWS_RESPONSE_INVALID", "Directory result invalid.");
-    const names = (v.names as string[]).filter(n => n.length > 0 && n !== "." && n !== ".." && !/[\\/]/.test(n) && !invalidSegment.test(n));
-    return { ok: true, value: { names, truncated: v.truncated || names.length !== v.names.length } };
+    const raw = v.names as string[];
+    const names = raw.filter(n => n.length > 0 && n !== "." && n !== ".." && !/[\\/]/.test(n) && !invalidSegment.test(n));
+    return { ok: true, value: { names, truncated: v.truncated || names.length !== raw.length, visited: raw.length } };
   }
   async listDirectoriesGroup(values:readonly string[],limit:number,signal:AbortSignal):Promise<readonly Result<{names:readonly string[];truncated:boolean;visited:number}>[]>{
     const paths=values.map(v=>this.normalizeLocalPath(v));
@@ -244,7 +258,7 @@ export class WindowsDiscoveryIO implements WindowsDiscoveryAccess, FileProbe {
       const validated=this.directoryResult(item,remaining);
       if(item.ok){
         if(!validated.ok)return values.map(()=>failure("WINDOWS_RESPONSE_INVALID","Invalid grouped directory result."));
-        const visited=(item.value as {names:unknown[]}).names.length;
+        const visited=validated.value.visited;
         remaining-=visited;out.push({ok:true,value:{...validated.value,visited}});
       }else{out.push(item);}
     }
@@ -322,19 +336,6 @@ export class WindowsDiscoveryIO implements WindowsDiscoveryAccess, FileProbe {
     const result=await this.request<boolean>({op:"consent",...request},signal);
     if(!result.ok)return result;
     return result.value===true?{ok:true,value:true}:failure("CONFIRMATION_CANCELLED","Native confirmation was not granted.");
-  }
-  async checkLaunch(root:string,launcher:string,project:string,signal:AbortSignal):Promise<Result<LaunchCheck>>{
-    const path=this.normalizeLocalPath(root),projectPath=this.normalizeLocalPath(project);
-    if(!path||path!==root||!projectPath||projectPath!==project||!/^bin[\\/][a-z]+64\.exe$/.test(launcher))return failure("UNSUPPORTED_PATH","Launch path is not supported.");
-    const result=await this.request<LaunchCheck>({op:"launchCheck",path,launcher:launcher.replaceAll("/","\\"),project:projectPath,limit:DISCOVERY_LIMITS.metadataBytes},signal);
-    if(!result.ok)return result;
-    const v=result.value;
-    if(!v||!identityValid(v.rootIdentity)||!identityValid(v.launcherIdentity)||!identityValid(v.projectIdentity)||!ancestorsValid(v.ancestors)||!deviceValid(v.volumeDevice)||typeof v.metadata!=="string"||v.metadata.length>Math.ceil(DISCOVERY_LIMITS.metadataBytes/3)*4)return failure("WINDOWS_RESPONSE_INVALID","Invalid launch check.");
-    try{
-      const bytes=Buffer.from(v.metadata,"base64");
-      if(bytes.length>DISCOVERY_LIMITS.metadataBytes||bytes.toString("base64")!==v.metadata)return failure("WINDOWS_RESPONSE_INVALID","Invalid metadata encoding.");
-      return {ok:true,value:{...v,metadata:new TextDecoder("utf-8",{fatal:true}).decode(bytes)}};
-    }catch{return failure("WINDOWS_RESPONSE_INVALID","Invalid launch check.");}
   }
   async roots(signal: AbortSignal): Promise<Result<DiscoveryRoots>> {
     const result = await this.request<DiscoveryRoots>({ op: "roots" }, signal);

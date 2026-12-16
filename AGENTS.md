@@ -15,3 +15,17 @@
 - 真实启动 IDE、打包安装、上架均须单独授权；自动化测试使用 fake launcher / 临时目录 / 合成样例。
 - 不引入后端、数据库服务器、React/Vue 或非必要依赖；依赖必须有明确许可证、锁文件与审计记录。
 - 文档中的设计假设不等于已实现事实。未经验证的 API、跨平台兼容必须标记。
+
+## Agent skills
+
+### Issue tracker
+
+Issues live in GitHub Issues (`LeeBQAQ/utools-ide-hub`) via the `gh` CLI. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Default five-role vocabulary: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context. See `docs/agents/domain.md`.

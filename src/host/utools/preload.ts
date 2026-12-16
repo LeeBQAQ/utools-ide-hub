@@ -1,5 +1,5 @@
 import type { HubBridge, Lifecycle, InstallationPreviewView } from "./contracts";
-import type { Result, HistorySource } from "../../domain/models";
+import type { Result, HistorySource, IdeInstallation } from "../../domain/models";
 import { decodeSettingsText, SETTINGS_MAX_BYTES } from "../../domain/settings";
 import { failure } from "../../application/discovery-ports";
 import { PRODUCTS, productById } from "../../providers/jetbrains/products";
@@ -8,12 +8,18 @@ import { createIdeHub, requestNativeConsent } from "./application";
 import { enablePerformanceDiagnostics, perf } from "../../application/performance";
 import type { IdeHub } from "../../application/ide-hub";
 
-// Engineering build: activate real IDE execution only after combined review and
-// explicit isolation/host validation approval. No renderer-controlled override.
-const LAUNCH_ENABLED:boolean=false;
-const SETTINGS_WRITE_ENABLED:boolean=false; // read-only engineering preview until authorized verification
+// Fixed compile-time gates. Direct source bundles without defines fail closed.
+// V05 is a private acceptance build; Release is the formal offline artifact.
+declare const __IDE_HUB_SETTINGS_WRITE__:boolean;
+declare const __IDE_HUB_V05__:boolean;
+declare const __IDE_HUB_RELEASE__:boolean;
+declare const __IDE_HUB_DIAGNOSTICS__:boolean;
+const SETTINGS_WRITE_ENABLED:boolean=typeof __IDE_HUB_SETTINGS_WRITE__!=="undefined"&&__IDE_HUB_SETTINGS_WRITE__;
+const LAUNCH_ENABLED:boolean=typeof __IDE_HUB_V05__!=="undefined"&&__IDE_HUB_V05__;
+const RELEASE_ENABLED:boolean=typeof __IDE_HUB_RELEASE__!=="undefined"&&__IDE_HUB_RELEASE__;
+const DIAGNOSTICS_ENABLED:boolean=typeof __IDE_HUB_DIAGNOSTICS__!=="undefined"&&__IDE_HUB_DIAGNOSTICS__;
 const SCAN_BUDGET=Object.freeze({maxReadBytes:64*1024*1024,maxRecords:10_000});
-enablePerformanceDiagnostics();
+enablePerformanceDiagnostics(DIAGNOSTICS_ENABLED);
 const bootAt=performance.now();
 const host=window.utools;
 let hub:IdeHub|undefined;
@@ -22,6 +28,8 @@ let subscriber:((event:Lifecycle)=>void)|undefined;
 let revision=0,busy=false;
 let previewSession=-1,previewToken=-1;
 let trustedPreview:InstallationPreviewView|undefined;
+type CandidateIdentity=Readonly<Pick<IdeInstallation,"id"|"productId"|"installRoot"|"launcherPath"> & {rootIdentity:string;launcherIdentity:string}>;
+let trustedCandidate:CandidateIdentity|undefined;
 let sessionController=new AbortController();
 const chosenSources=new Set<string>();
 const validId=(v:unknown):v is string=>typeof v==="string"&&v.length>0&&v.length<=65536&&!/[\x00-\x1f]/.test(v);
@@ -46,7 +54,7 @@ async function action<T>(fn:(h:IdeHub,session:number)=>Promise<Result<T>>,expect
   const session=lifecycle.session;busy=true;
   try{
     const result=await fn(h,session);
-    if(mutates&&(result.ok||!result.ok&&(result.error.code==="SETTINGS_CONFLICT"||result.error.code==="SETTINGS_SAVE_UNCERTAIN"))){revision++;chosenSources.clear();previewSession=-1;previewToken=-1;}
+    if(mutates&&(result.ok||!result.ok&&(result.error.code==="SETTINGS_CONFLICT"||result.error.code==="SETTINGS_SAVE_UNCERTAIN"))){revision++;chosenSources.clear();previewSession=-1;previewToken=-1;trustedPreview=undefined;trustedCandidate=undefined;}
     if(!lifecycle.active||lifecycle.session!==session)return failure("STALE_SELECTION","Plugin session ended.");
     return result;
   }catch{return failure("HOST_OPERATION_FAILED","Plugin operation failed.");}
@@ -55,7 +63,7 @@ async function action<T>(fn:(h:IdeHub,session:number)=>Promise<Result<T>>,expect
 function pick(kind:"history"|"installation"):Result<string|null>{
   if(!host||!readyHub())return unavailable();
   try{
-    const paths=host.showOpenDialog(kind==="history"?{title:"选择 recentProjects.xml",properties:["openFile"],filters:[{name:"XML",extensions:["xml"]}]}:{title:"选择 IDE 安装根目录",properties:["openDirectory"]});
+    const paths=host.showOpenDialog(kind==="history"?{title:"选择 recentProjects.xml",properties:["openFile"],filters:[{name:"XML",extensions:["xml"]}]}:{title:"选择已有 IDE 所在目录（自动核验可执行路径）",properties:["openDirectory"]});
     if(paths===undefined||paths.length===0)return success(null);
     if(!Array.isArray(paths)||paths.length!==1||typeof paths[0]!=="string")return invalid();
     const path=normalizeWindowsPath(paths[0]);
@@ -63,14 +71,32 @@ function pick(kind:"history"|"installation"):Result<string|null>{
     return success(path);
   }catch{return failure("DIALOG_FAILED","File selection failed.");}
 }
-async function preview(h:IdeHub,session:number,productId:string,root:string):Promise<Result<InstallationPreviewView>>{
-  previewSession=-1;previewToken=-1;
+function candidateIdentity(i:IdeInstallation):CandidateIdentity|undefined{
+  if(i.validationStatus==="invalid"||!i.rootIdentity||!i.launcherIdentity)return undefined;
+  return Object.freeze({id:i.id,productId:i.productId,installRoot:i.installRoot,launcherPath:i.launcherPath,rootIdentity:i.rootIdentity,launcherIdentity:i.launcherIdentity});
+}
+function matchesCandidate(expected:CandidateIdentity,i:IdeInstallation):boolean{
+  return i.validationStatus!=="invalid"&&expected.id===i.id&&expected.productId===i.productId&&expected.installRoot===i.installRoot&&expected.launcherPath===i.launcherPath&&expected.rootIdentity===i.rootIdentity&&expected.launcherIdentity===i.launcherIdentity;
+}
+function candidateCurrent(h:IdeHub,expected:CandidateIdentity):boolean{
+  return h.canUseInstallationCandidates()&&h.listInstallations().some(i=>matchesCandidate(expected,i));
+}
+function clearPreview(h:IdeHub):void{
+  previewSession=-1;previewToken=-1;trustedPreview=undefined;trustedCandidate=undefined;
+  h.cancelInstallationPreview();
+}
+const candidateStale=()=>failure("INSTALLATION_SELECTION_STALE","Installation identity or discovery changed; refresh and preview again.");
+async function preview(h:IdeHub,session:number,productId:string,root:string,candidate?:CandidateIdentity):Promise<Result<InstallationPreviewView>>{
+  clearPreview(h);
   const result=await h.previewInstallation(productId,root);
-  if(result.ok&&lifecycle.active&&session===lifecycle.session){previewSession=session;previewToken=result.value.token;trustedPreview=JSON.parse(JSON.stringify(result.value)) as InstallationPreviewView;}
+  if(!result.ok)return result;
+  if(!lifecycle.active||session!==lifecycle.session){clearPreview(h);return failure("STALE_SELECTION","Plugin session ended.");}
+  if(candidate&&(!matchesCandidate(candidate,result.value.installation)||!candidateCurrent(h,candidate))){clearPreview(h);return candidateStale();}
+  previewSession=session;previewToken=result.value.token;trustedPreview=JSON.parse(JSON.stringify(result.value)) as InstallationPreviewView;trustedCandidate=candidate;
   return result;
 }
 const bridge:HubBridge={
-  info:()=>({marker:"CH04",node:process.versions.node,electron:process.versions.electron??"unknown",platform:process.platform,arch:process.arch,launchEnabled:LAUNCH_ENABLED,settingsWriteEnabled:SETTINGS_WRITE_ENABLED}),
+  info:()=>({marker:"CH04",node:process.versions.node,electron:process.versions.electron??"unknown",platform:process.platform,arch:process.arch,launchEnabled:LAUNCH_ENABLED,settingsWriteEnabled:SETTINGS_WRITE_ENABLED,release:RELEASE_ENABLED}),
   lifecycle:()=>({...lifecycle}),
   subscribe:listener=>{if(typeof listener==="function"){subscriber=listener;notify();}},
   products:()=>PRODUCTS.map(p=>({id:p.id,name:p.displayName})),
@@ -104,18 +130,23 @@ const bridge:HubBridge={
   }),
   previewCandidate:id=>action(async(h,session)=>{
     if(!validId(id))return invalid();
+    if(!h.canUseInstallationCandidates()){clearPreview(h);return candidateStale();}
     const i=h.listInstallations().find(item=>item.id===id&&item.validationStatus!=="invalid");
-    if(!i)return failure("INSTALLATION_UNAVAILABLE","Installation not found.");
-    return preview(h,session,i.productId,i.installRoot);
+    const candidate=i&&candidateIdentity(i);
+    if(!candidate){clearPreview(h);return failure("INSTALLATION_UNAVAILABLE","Installation not found or lacks object identities.");}
+    return preview(h,session,candidate.productId,candidate.installRoot,candidate);
   }),
   confirmInstallation:(token,confirmed,base)=>action(async(h,session)=>{
     if(!validNumber(token)||confirmed!==true||!validNumber(base)||previewSession!==session||previewToken!==token)return invalid();
-    const selected=trustedPreview;trustedPreview=undefined;previewSession=-1;previewToken=-1;
-    if(!selected||selected.token!==token)return invalid();
+    const selected=trustedPreview,candidate=trustedCandidate;trustedPreview=undefined;trustedCandidate=undefined;previewSession=-1;previewToken=-1;
+    if(!selected||selected.token!==token){h.cancelInstallationPreview();return invalid();}
+    const stillCandidate=()=>!candidate||matchesCandidate(candidate,selected.installation)&&candidateCurrent(h,candidate);
+    if(!stillCandidate()){h.cancelInstallationPreview();return candidateStale();}
     const signal=sessionController.signal;
     const answer=await requestNativeConsent({kind:"installation",product:selected.installation.productId,root:selected.installation.installRoot,launcher:selected.installation.launcherPath},signal);
     if(!answer.ok){h.cancelInstallationPreview();return answer;}
     if(signal.aborted||!lifecycle.active||session!==lifecycle.session||revision!==base){h.cancelInstallationPreview();return failure("STALE_SELECTION","Confirmation expired.");}
+    if(!stillCandidate()){h.cancelInstallationPreview();return candidateStale();}
     return h.confirmInstallation(token,true);
   },base,true),
   updateSettings:(payload,base)=>action(async h=>{
@@ -137,10 +168,19 @@ const bridge:HubBridge={
     if(signal.aborted||!lifecycle.active||session!==lifecycle.session||revision!==base)return failure("STALE_SELECTION","Confirmation expired.");
     return h.resetSettings(true);
   },base,true),
-  launch:(generation,projectId,installationId)=>action(async h=>{
-    if(!validNumber(generation)||!validId(projectId)||installationId!==undefined&&!validId(installationId))return invalid();
-    if(!LAUNCH_ENABLED)return failure("LAUNCH_REVIEW_REQUIRED","Real IDE launch is disabled in this engineering build pending review.");
-    return h.launch(generation,projectId,installationId);
+  prepareLaunch:(generation,projectId,allCandidates)=>action(async h=>{
+    if(!validNumber(generation)||!validId(projectId)||allCandidates!==undefined&&typeof allCandidates!=="boolean")return invalid();
+    if(!LAUNCH_ENABLED)return failure("LAUNCH_REVIEW_REQUIRED","Real IDE launch is disabled.");
+    return h.prepareLaunch(generation,projectId,allCandidates);
+  }),
+  launchPrepared:(token,installationId)=>action(async h=>{
+    if(!validNumber(token)||installationId!==undefined&&!validId(installationId))return invalid();
+    if(!LAUNCH_ENABLED)return failure("LAUNCH_REVIEW_REQUIRED","Real IDE launch is disabled.");
+    return h.launchPrepared(token,installationId);
+  }),
+  cancelPreparedLaunch:token=>safe(h=>{
+    if(!validNumber(token))return invalid();
+    h.cancelPreparedLaunch(token);return success(true);
   }),
   exit:()=>safe(()=>{if(!host)return unavailable();host.outPlugin(false);return success(true);})
 };
@@ -150,7 +190,7 @@ async function enter(code:unknown):Promise<void>{
   const enteredAt=performance.now();
   const session=lifecycle.session+1;
   perf("host.enter",enteredAt,{session,pid:process.pid,reusedHub:hub!==undefined});
-  sessionController.abort();sessionController=new AbortController();trustedPreview=undefined;
+  sessionController.abort();sessionController=new AbortController();trustedPreview=undefined;trustedCandidate=undefined;
   hub?.suspend();
   lifecycle={active:true,feature:code,session,ready:false};
   previewSession=-1;previewToken=-1;chosenSources.clear();notify();
@@ -176,7 +216,7 @@ try{
   perf("host.preloadReady",bootAt,{pid:process.pid});
   host.onPluginOut(()=>{
     perf("host.out",performance.now(),{session:lifecycle.session,pid:process.pid});
-    sessionController.abort();trustedPreview=undefined;
+    sessionController.abort();trustedPreview=undefined;trustedCandidate=undefined;
     lifecycle={...lifecycle,active:false,ready:false,session:lifecycle.session+1};
     previewSession=-1;previewToken=-1;chosenSources.clear();hub?.suspend();notify();
   });

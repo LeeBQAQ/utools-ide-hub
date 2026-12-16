@@ -1,6 +1,6 @@
 // Engineering diagnostics: console only, opt-in from trusted composition.
 let enabled=false, count=0;
-export function enablePerformanceDiagnostics():void{enabled=true;}
+export function enablePerformanceDiagnostics(value:boolean):void{enabled=value;}
 export function perf(stage:string,start:number,metrics:Readonly<Record<string,number|boolean>>={}):void{
   if(!enabled||count>=400)return;
   count++;

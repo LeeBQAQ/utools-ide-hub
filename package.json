@@ -1,9 +1,8 @@
 {
   "name": "utools-ide-hub",
-  "version": "0.1.0",
-  "private": true,
-  "description": "IDE Hub engineering baseline",
-  "license": "UNLICENSED",
+  "version": "1.0.0",
+  "description": "IDE Hub — local JetBrains recent-project launcher for uTools",
+  "license": "MIT",
   "engines": {
     "node": ">=20"
   },
@@ -11,7 +10,12 @@
     "lint": "node scripts/lint.mjs",
     "typecheck": "tsc --noEmit",
     "build": "node scripts/build.mjs",
-    "check:dist": "node scripts/check-dist.mjs"
+    "check:dist": "node scripts/check-dist.mjs",
+    "check:dist:v04": "node scripts/check-dist.mjs --v04",
+    "build:v05": "node scripts/build.mjs --v05",
+    "check:dist:v05": "node scripts/check-dist.mjs --v05",
+    "build:release": "node scripts/build.mjs --release",
+    "check:dist:release": "node scripts/check-dist.mjs --release"
   },
   "dependencies": {
     "saxes": "6.0.0"

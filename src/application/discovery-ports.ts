@@ -7,7 +7,7 @@ export type PathCheck = { readonly availability: "exists"; readonly path: string
 export interface LocalFileAccess {
   normalizeLocalPath(value: string): string | null;
   check(value: string, kind: PathKind, signal: AbortSignal): Promise<PathCheck>;
-  listDirectories(value: string, limit: number, signal: AbortSignal): Promise<Result<{ readonly names: readonly string[]; readonly truncated: boolean }>>;
+  listDirectories(value: string, limit: number, signal: AbortSignal): Promise<Result<{ readonly names: readonly string[]; readonly truncated: boolean; readonly visited: number }>>;
   readUtf8(value: string, maxBytes: number, signal: AbortSignal): Promise<Result<string>>;
 }
 export interface InstallationRegistration {

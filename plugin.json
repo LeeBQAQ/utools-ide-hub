@@ -14,7 +14,7 @@
     },
     {
       "code": "manageSources",
-      "description": "管理 IDE 安装、历史来源与启动偏好",
+      "description": "管理 IDE 可执行路径、历史来源与启动偏好",
       "platform": "win32",
       "cmds": [
         "IDE Hub Settings",

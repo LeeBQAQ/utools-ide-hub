@@ -12,15 +12,22 @@ function capsule(x,y,x1,y1,x2,y2,r){
   const dx=x2-x1,dy=y2-y1,t=Math.max(0,Math.min(1,((x-x1)*dx+(y-y1)*dy)/(dx*dx+dy*dy)));
   return (x-x1-t*dx)**2+(y-y1-t*dy)**2<=r*r;
 }
-const top=rgb("214a83"),bottom=rgb("12243f"),tab=rgb("8bb9ff"),folder=rgb("e6f1ff"),ink=rgb("2459ba"),dot=rgb("4ddbaf");
+const top=rgb("2b528b"),bottom=rgb("1a3050"),tab=rgb("8bb9ff"),folder=rgb("e6f1ff"),ink=rgb("2459ba"),dot=rgb("4ddbaf");
+const edgeTop=rgb("5276a6"),edgeBottom=rgb("3c567c");
+const mix=(a,b,t)=>a.map((v,k)=>Math.round(v+(b[k]-v)*t));
 for(let j=0;j<width;j++)for(let i=0;i<width;i++){
   const x=(i+.5)/scale,y=(j+.5)/scale;
   let color;
-  if(inside(x,y,10,10,236,236,48)){const t=(x+y)/512;color=top.map((v,k)=>Math.round(v+(bottom[k]-v)*t));}
+  // A restrained inset rim keeps the original silhouette legible on dark surfaces.
+  if(inside(x,y,10,10,236,236,48)){
+    const t=(x+y)/512;
+    color=inside(x,y,14,14,228,228,44)?mix(top,bottom,t):mix(edgeTop,edgeBottom,t);
+  }
   if(inside(x,y,45,66,83,45,13))color=tab;
   if(inside(x,y,43,88,170,108,19))color=folder;
-  if(capsule(x,y,84,118,111,142,6)||capsule(x,y,111,142,84,166,6)||capsule(x,y,130,165,171,165,6))color=ink;
-  if((x-199.5)**2+(y-57.5)**2<=11.5**2)color=dot;
+  if(capsule(x,y,84,118,111,142,8)||capsule(x,y,111,142,84,166,8)||capsule(x,y,130,165,171,165,8))color=ink;
+  // Status light sits close to the folder window, without touching its outline.
+  if((x-198)**2+(y-70)**2<=13**2)color=dot;
   if(color){const p=(j*width+i)*4;high.set([...color,255],p);}
 }
 const raw=Buffer.alloc(size*(1+size*4));

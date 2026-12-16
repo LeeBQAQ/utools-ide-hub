@@ -28,9 +28,6 @@ export const WINDOWS_NATIVE_SOURCE =
 "    [DllImport(\"kernel32.dll\", CharSet=CharSet.Unicode)]\n" +
 "    static extern uint GetDriveType(string root);\n" +
 "    [DllImport(\"kernel32.dll\", CharSet=CharSet.Unicode, SetLastError=true)]\n" +
-"    [return: MarshalAs(UnmanagedType.Bool)]\n" +
-"    static extern bool GetVolumeInformationByHandleW(SafeFileHandle handle,IntPtr volumeName,uint volumeNameSize,out uint serial,out uint maxComponent,out uint flags,StringBuilder fsName,uint fsNameSize);\n" +
-"    [DllImport(\"kernel32.dll\", CharSet=CharSet.Unicode, SetLastError=true)]\n" +
 "    static extern SafeFileHandle CreateFile(string path, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);\n" +
 "    [DllImport(\"kernel32.dll\", CharSet=CharSet.Unicode, SetLastError=true)]\n" +
 "    static extern uint GetFinalPathNameByHandle(SafeFileHandle h, StringBuilder value, uint size, uint flags);\n" +
@@ -216,15 +213,6 @@ export const WINDOWS_NATIVE_SOURCE =
 "    const string SettingsName=\"ide-hub-settings-v1.json\", SettingsLock=\"ide-hub-settings.lock\", CacheName=\"ide-hub-project-cache-v1.json\", CacheLock=\"ide-hub-project-cache.lock\";\n" +
 "    const int SettingsLimit=1048576;\n" +
 "    const uint DeleteAccess=0x10000, WriteData=2, FileCreate=2, NonDirectory=0x40, DeleteOnClose=0x1000;\n" +
-"    // Launch support is intentionally narrower than discovery.\n" +
-"    public void VerifyFixedNtfs(string path) {\n" +
-"        if(disposed||held.Count==0||path==null||path.Length<3)throw Error(\"UNSUPPORTED_LAUNCH_VOLUME\");\n" +
-"        string drive=path.Substring(0,2);\n" +
-"        if(GetDriveType(drive+\"\\\\\")!=3||!String.Equals(DriveDevice(drive),device,StringComparison.OrdinalIgnoreCase))throw Error(\"UNSUPPORTED_LAUNCH_VOLUME\");\n" +
-"        var fs=new StringBuilder(64);uint serial,maxComponent,flags;\n" +
-"        if(!GetVolumeInformationByHandleW(held[0],IntPtr.Zero,0,out serial,out maxComponent,out flags,fs,(uint)fs.Capacity)||!String.Equals(fs.ToString(),\"NTFS\",StringComparison.OrdinalIgnoreCase))throw Error(\"UNSUPPORTED_LAUNCH_VOLUME\");\n" +
-"        Recheck();\n" +
-"    }\n" +
 "    public void Recheck() {\n" +
 "        if(disposed)throw Error(\"HANDLE_CLOSED\");\n" +
 "        int start=identities.Count-held.Count;\n" +
