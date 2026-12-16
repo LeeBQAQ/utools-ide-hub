@@ -4,7 +4,7 @@ IDE Hub 是 uTools 的本地 Windows 插件，用来集中搜索、筛选并打�
 
 ## 当前状态
 
-V05 私有验收中，用户已反馈扫描不影响打开、轻量启动常态基本秒开并明确确认冷缓存快速启动验收通过；2026-12-16 已按 `V05-FINAL-review.md` 与 ponytail-review 修复一批问题，记录见 [CH05-result.md](docs/acceptance/CH05-result.md)。正式发布仍需完成真实宿主/IDE 复验、市场名称/商标与离线包验收；不要将仓库内任何构建直接上架。
+V05 私有验收中，用户已反馈扫描不影响打开、轻量启动常态基本秒开并明确确认冷缓存快速启动验收通过；2026-12-16 已完成 V05 收尾修复并在 uTools 开发模式完成实测，版本冻结为 V1.0.0。正式发布仍需完成市场名称/商标与离线包验收；不要将仓库内任何构建直接上架。
 
 ## 功能
 
@@ -38,10 +38,7 @@ V05/Release 轻量启动以 `lstatSync`、精确手工确认绑定、固定产�
 
 ## 文档
 
-- [AGENTS.md](AGENTS.md)：Agent 执行规范。
-- [产品需求](docs/PRODUCT.md)、[技术架构](docs/ARCHITECTURE.md)、[设计决策](docs/DECISIONS.md)、[安全与许可](docs/SECURITY-LICENSE.md)。
-- [发布准备](docs/RELEASE-PREPARATION.md)、[验收清单](docs/acceptance/CHECKLIST.md)。
-- [CH05 验收与修复记录](docs/acceptance/CH05-result.md)、[V05 最终审查报告](docs/acceptance/V05-FINAL-review.md)。
+- [产品需求](docs/PRODUCT.md)、[技术架构](docs/ARCHITECTURE.md)、[设计决策](docs/DECISIONS.md)、[安全与许可](docs/SECURITY-LICENSE.md)、[参考资料](docs/REFERENCES.md)。
 
 ## 许可证
 
