@@ -1,6 +1,6 @@
 {
   "name": "utools-ide-hub",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "IDE Hub — local JetBrains recent-project launcher for uTools",
   "license": "MIT",
   "engines": {

@@ -61,7 +61,7 @@ export class JetBrainsDiscovery implements HistorySourceDiscovery, InstallationD
         if (!roaming) { complete = false; diagnostics.push(diagnostic("ROOT_UNKNOWN","Configuration root unavailable.")); break; }
         const base = child(roaming, family);
         if (remaining <= 0) { complete = false; break; }
-        const listed = await this.io.listDirectories(base, remaining, signal);
+        const listed = await this.io.listConfigDirectories(base, remaining, signal);
         if (!listed.ok) {
           pathFailure(diagnostics, listed.error.code, "Configuration root unavailable.");
           if (listed.error.code !== "PATH_MISSING") complete = false;

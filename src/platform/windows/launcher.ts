@@ -40,14 +40,15 @@ export class LightweightWindowsLauncher implements AuthorizedLauncher {
     const token={};this.pending=token;
     return new Promise(resolve=>{
       let settled=false,timer:ReturnType<typeof setTimeout>|undefined;
-      const finish=(result:LaunchResult):void=>{if(settled)return;settled=true;clearTimeout(timer);if(this.pending===token)this.pending=undefined;resolve(result);};
-      timer=setTimeout(()=>finish(failure("LAUNCH_ACCEPTANCE_UNKNOWN","Process acceptance could not be established; check before retrying.")),LAUNCH_PENDING_TIMEOUT_MS);
+      const resolveOnce=(result:LaunchResult):void=>{if(settled)return;settled=true;resolve(result);};
+      const release=():void=>{if(this.pending===token)this.pending=undefined;clearTimeout(timer);};
+      timer=setTimeout(()=>{release();resolveOnce(failure("LAUNCH_ACCEPTANCE_UNKNOWN","Process acceptance could not be established; check before retrying."));},LAUNCH_PENDING_TIMEOUT_MS);
       try{
         const child=spawn(env.ComSpec!,["/d","/v:off","/s","/c",'start "" "'+exe+'" "'+path+'"'],{windowsVerbatimArguments:true,cwd,env,windowsHide:true,detached:true,stdio:"ignore"});
-        child.once("spawn",()=>{child.unref();});
-        child.once("error",error=>finish(spawnFailure(error,"EVENT")));
-        child.once("exit",code=>finish(code===0?{ok:true,value:{accepted:true}}:failure("LAUNCH_FAILED","Windows Shell rejected or cancelled the request.")));
-      }catch(error){finish(spawnFailure(error,"SYNC"));}
+        child.once("spawn",()=>{child.unref();resolveOnce({ok:true,value:{accepted:true}});});
+        child.once("error",error=>{release();resolveOnce(spawnFailure(error,"EVENT"));});
+        child.once("exit",()=>{release();});
+      }catch(error){release();resolveOnce(spawnFailure(error,"SYNC"));}
     });
   }
 }

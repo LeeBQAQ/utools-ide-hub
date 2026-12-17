@@ -23,14 +23,14 @@ let discardedDraft=false;
 let poll:number|undefined,queryTimer:number|undefined,modalResolve:((value:string|null)=>void)|undefined;
 const errorText:Readonly<Record<string,string>>={
   PROJECT_HISTORY_CHANGED:"所选项目已不在当前启用的历史来源中。",LAUNCH_HISTORY_UNAVAILABLE:"无法读取当前项目的历史来源，请检查来源配置。",LAUNCH_INSTALLATION_UNAVAILABLE:"无法确认当前 IDE 安装，请检查路径设置。",INSTALLATION_CHOICE_REQUIRED:"请选择要使用的 IDE。",
-  HOST_UNAVAILABLE:"宿主不可用，请通过 uTools 开发者工具进入。",HOST_INITIALIZATION_FAILED:"宿主初始化失败。",REFRESH_FAILED:"扫描失败，请重试。",
+  HOST_UNAVAILABLE:"请在 uTools 中打开 IDE Hub。",HOST_INITIALIZATION_FAILED:"宿主初始化失败。",REFRESH_FAILED:"扫描失败，请重试。",
   INVALID_ARGUMENT:"参数无效。",UNSUPPORTED_PATH:"不支持的本地路径。",STALE_SELECTION:"当前选择已过期，请重新选择。",STALE_SETTINGS:"设置已变化，请重新加载。",
   BUSY:"另一项操作正在进行。",SETTINGS_READ_ONLY:"设置处于只读保护状态。",SETTINGS_CORRUPT:"设置文件损坏，请确认是否清理。",SETTINGS_VERSION_UNSUPPORTED:"设置版本不受支持，禁止覆盖。",
   SETTINGS_CONFLICT:"设置被其他进程修改，请重新进入插件。",SETTINGS_SAVE_UNCERTAIN:"保存结果不确定，已停止后续写入。",SETTINGS_SAVE_FAILED:"保存失败，原设置保留。",
   SETTINGS_SCHEMA_UNDETERMINED:"无法识别配置版本；请在插件外备份后处理，不允许覆盖。",SETTINGS_ENCODING_INVALID:"设置编码无效，禁止覆盖。",SETTINGS_ROOT_CHANGED:"设置目录身份已变化，请关闭并重新打开插件实例。",SETTINGS_RECOVERY_PENDING:"上一写入操作尚未结束，请稍后重新进入。",LAUNCH_ACCEPTANCE_UNKNOWN:"启动结果不确定，请检查 IDE 后再重试。",IO_TERMINATION_UNCONFIRMED:"系统查询进程未确认结束，请重新进入或重启宿主。",
   SOURCE_SELECTION_REQUIRED:"请通过文件对话框选择历史文件。",SOURCE_DUPLICATE:"历史来源重复。",INSTALL_RECONFIRM_REQUIRED:"IDE 路径对应的文件身份已变化，请重新确认。",INSTALL_CONFIRMATION_REQUIRED:"请在设置中确认 IDE 可执行路径。",
   INSTALLATION_SELECTION_STALE:"启动器候选已过期，请等待当前发现完成后重新选择。",INSTALLATION_UNAVAILABLE:"没有可用的已确认 IDE，请在设置中确认路径。",INSTALL_INVALID:"所选目录没有有效的 IDE 可执行路径。",PROJECT_UNAVAILABLE:"项目目录不可用。",
-  LAUNCH_REVIEW_REQUIRED:"当前版本暂未开放项目启动。",LAUNCH_FAILED:"启动请求失败。"
+  LAUNCH_REVIEW_REQUIRED:"当前版本不支持项目启动。",LAUNCH_FAILED:"启动请求失败。"
 };
 function message(text:string,isError=false):void{const p=el("message");p.textContent=text;p.classList.toggle("error",isError);p.hidden=!text;}
 function cleanupNote(value:string):string{return value.includes("[SETTINGS_TEMP_CLEANUP_FAILED]")?"；临时文件清理失败，请勿自动删除其他文件。":"";}
@@ -40,12 +40,9 @@ function active(session=lifecycle.session):boolean{return lifecycle.active&&life
 function stopPolling():void{if(poll!==undefined){window.clearInterval(poll);poll=undefined;}if(queryTimer!==undefined){window.clearTimeout(queryTimer);queryTimer=undefined;}}
 function startPolling():void{if(!active()||poll!==undefined)return;poll=window.setInterval(()=>tick(),400);}
 function renderHostStatus():void{
-  const host=el("host-state"),mode=el("project-mode"),info=bridge?.info();
-  const ready=lifecycle.active&&lifecycle.ready&&!lifecycle.error&&!!info;
-  host.textContent=lifecycle.error?(errorText[lifecycle.error]??lifecycle.error):!lifecycle.active?"等待进入 uTools 插件…":!lifecycle.ready?"正在初始化本地设置…":(info?.release?"正式版":info?.launchEnabled?"V05 验收":info?.settingsWriteEnabled?"V04 验收":"工程预览")+" · "+(info?.settingsWriteEnabled?"设置可写":"设置只读")+" · "+(info?.launchEnabled?"启动可用":"当前版本暂未开放项目启动");
-  host.hidden=page==="projects"&&ready;
-  mode.textContent=ready&&info&&!info.release?(info.launchEnabled?"V05":info.settingsWriteEnabled?"V04":"只读预览"):"";
-  mode.title=ready?host.textContent:"";
+  const host=el("host-state");
+  host.textContent=lifecycle.error?(errorText[lifecycle.error]??lifecycle.error):lifecycle.active&&!lifecycle.ready?"正在加载…":"";
+  host.hidden=!host.textContent;
 }
 function switchPage(next:"projects"|"settings"):void{
   page=next;document.body.classList.toggle("project-view",next==="projects");el("projects-page").hidden=next!=="projects";el("settings-page").hidden=next!=="settings";
@@ -102,11 +99,11 @@ function availability(p:ProjectItem):string{return p.availability==="exists"?(sn
 function launchReason(p:ProjectItem):string{
   if(!bridge?.info().launchEnabled){
     if(!p.installationIds.length&&!snapshot?.stale)return "无已确认的 IDE 可执行路径，请前往设置。";
-    return "当前版本暂未开放项目启动。";
+    return "当前版本不支持项目启动。";
   }
-  if(p.availability==="missing"&&!snapshot?.stale)return "目录曾不可用，打开时重新校验。";
+  if(p.availability==="missing"&&!snapshot?.stale)return "目录不可用，请重新扫描。";
   if(p.defaultInstallationId&&!snapshot?.stale)return "已匹配默认 IDE。";
-  return "打开时独立校验项目和 IDE。";
+  return "可直接打开项目。";
 }
 // Original text markers, not third-party logos or image assets.
 const productMarkers:Readonly<Record<string,string>>=Object.freeze({idea:"IJ",pycharm:"PY",clion:"CL",goland:"GO",webstorm:"WS",phpstorm:"PH",rider:"RD",datagrip:"DG",rubymine:"RM","android-studio":"AS"});
@@ -203,14 +200,14 @@ async function openSelected(explicit=false):Promise<void>{
   const p=selected(),s=snapshot,session=lifecycle.session;if(!p||!s)return;
   if(!b.info().launchEnabled){
     if(!p.installationIds.length&&!s.stale){switchPage("settings");message("请先确认相应 IDE 的可执行路径。");return;}
-    if(!explicit||s.stale||p.availability!=="exists"){message("当前版本暂未开放项目启动。");return;}
+    if(!explicit||s.stale||p.availability!=="exists"){message("当前版本不支持项目启动。");return;}
     const response=b.listSnapshotInstallations(s.generation);if(!response.ok){report(response);return;}
     const candidates=response.value.filter(i=>p.installationIds.includes(i.id)&&i.productId===p.productId&&i.validationStatus==="verified");
     if(!candidates.length){message("没有可用的已确认 IDE。",true);return;}
     const body=make("div"),select=make("select");select.setAttribute("aria-label","选择 IDE");
     for(const i of candidates)select.append(option(i.id,name(i.productId)+" "+version(i.version)+" · "+i.installRoot));
     body.append(make("p","选择用于打开 "+p.displayName+" 的 IDE。"),select);
-    if(await modal("选择 IDE",body,"确认选择",()=>select.value)&&active(session))message("已选择 IDE，当前版本暂未开放项目启动。");
+    if(await modal("选择 IDE",body,"确认选择",()=>select.value)&&active(session))message("当前版本不支持项目启动。");
     return;
   }
   await task<"opened"|"cancelled">(async()=>{
@@ -233,7 +230,7 @@ async function openSelected(explicit=false):Promise<void>{
       const opened=await b.launchPrepared(prepared.token,id);
       return opened.ok?{ok:true,value:"opened"}:opened;
   }finally{if(active(session))b.cancelPreparedLaunch(prepared.token);}
-  },result=>message(result==="opened"?"已提交启动请求，请确认 IDE 是否打开。":""));
+  },result=>{if(result==="opened")bridge?.exit();});
 }
 function loadSettings(force:boolean):void{
   if(!bridge||!active())return;
@@ -480,9 +477,9 @@ function onLifecycle(event:Lifecycle):void{
   uiPerf("ui.readySinceEnter",uiEnterAt);
   const settingsAt=performance.now();loadSettings(true);uiPerf("ui.settingsView",settingsAt);
   const pageAt=performance.now();switchPage(event.feature==="manageSources"?"settings":"projects");uiPerf("ui.pageSwitch",pageAt);
-  const info=bridge?.info();el("runtime").textContent=info?"Node "+info.node+" · Electron "+info.electron+" · "+info.platform+"/"+info.arch:"";
   if(discardedDraft){message("上一个宿主会话结束，未保存草稿已丢弃。");discardedDraft=false;}
   startPolling();updateButtons();
 }
 document.body.classList.add("project-view");
-if(bridge){bridge.subscribe(onLifecycle);}else{el("host-state").textContent="当前是普通浏览器预览，未连接 uTools 宿主。";updateButtons();}
+renderHostStatus();
+if(bridge){bridge.subscribe(onLifecycle);}else{updateButtons();}

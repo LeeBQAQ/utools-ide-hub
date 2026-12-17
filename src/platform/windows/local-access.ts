@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { promises as fsp } from "node:fs";
 import { win32 } from "node:path";
 import type { Result } from "../../domain/models";
 import type { FileProbe } from "../../application/ports";
@@ -17,6 +18,7 @@ const TIMEOUT_MS = 8000;
 const OUTPUT_LIMIT = Math.ceil((DISCOVERY_LIMITS.xmlBytes + 1) * 4 / 3) + 64 * 1024;
 const COMMAND = Buffer.from(WINDOWS_QUERY, "utf16le").toString("base64");
 const invalidSegment = /[<>:"|?*\x00-\x1f]|[. ]$|^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³]|CONIN\$|CONOUT\$)(?:\.|$)/i;
+const fsErrorCode=(error:unknown):string|undefined=>error&&typeof error==="object"&&"code" in error&&typeof (error as {code?:unknown}).code==="string"?(error as {code:string}).code:undefined;
 /** Pure lexical check. Does not access a drive, expand environment variables or resolve links. */
 export function normalizeWindowsPath(value: string): string | null {
   if (typeof value !== "string" || value.length > 1024 || !/^[a-z]:[\\/]/i.test(value)) return null;
@@ -221,8 +223,21 @@ export class WindowsDiscoveryIO implements WindowsDiscoveryAccess, FileProbe {
     return { availability: "unknown", reason: "WINDOWS_RESPONSE_INVALID" };
   }
   async probeLocal(value: string, signal: AbortSignal): Promise<{ availability: PathCheck["availability"]; reason?: string; identity?:string }> {
-    const checked = await this.check(value, "directory", signal);
-    return checked.availability === "exists" ? { availability: "exists", identity:checked.identity } : checked;
+    const path = this.normalizeLocalPath(value);
+    if (!path) return { availability: "unknown", reason: "UNSUPPORTED_PATH" };
+    if (signal.aborted) return { availability: "unknown", reason: "CANCELLED" };
+    try {
+      const info = await fsp.lstat(path, { bigint: true });
+      if (info.isSymbolicLink()) return { availability: "unknown", reason: "REPARSE_POINT" };
+      if (!info.isDirectory()) return { availability: "unknown", reason: "WRONG_PATH_KIND" };
+      const device = info.dev.toString(16).padStart(16, "0").slice(-16);
+      const inode = info.ino.toString(16).padStart(32, "0").slice(-32);
+      return { availability: "exists", identity: device + inode };
+    } catch (error) {
+      const code = fsErrorCode(error);
+      if (code === "ENOENT" || code === "ENOTDIR") return { availability: "missing", reason: "PATH_MISSING" };
+      return { availability: "unknown", reason: "WINDOWS_IO_UNAVAILABLE" };
+    }
   }
   async listDirectories(value: string, limit: number, signal: AbortSignal): Promise<Result<{ names: readonly string[]; truncated: boolean; visited: number }>> {
     const path = this.normalizeLocalPath(value);
@@ -238,6 +253,37 @@ export class WindowsDiscoveryIO implements WindowsDiscoveryAccess, FileProbe {
     const raw = v.names as string[];
     const names = raw.filter(n => n.length > 0 && n !== "." && n !== ".." && !/[\\/]/.test(n) && !invalidSegment.test(n));
     return { ok: true, value: { names, truncated: v.truncated || names.length !== raw.length, visited: raw.length } };
+  }
+  async listConfigDirectories(value: string, limit: number, signal: AbortSignal): Promise<Result<{ names: readonly string[]; truncated: boolean; visited: number }>> {
+    const path = this.normalizeLocalPath(value);
+    if (!path) return failure("UNSUPPORTED_PATH", "Unsupported directory path.");
+    if (!Number.isInteger(limit) || limit < 1 || limit > DISCOVERY_LIMITS.candidates) return failure("INVALID_LIMIT", "Directory limit invalid.");
+    if (signal.aborted) return failure("CANCELLED", "Directory listing cancelled.");
+    let entries;
+    try {
+      const info = await fsp.lstat(path);
+      if (info.isSymbolicLink()) return failure("REPARSE_POINT", "Directory unavailable.");
+      if (!info.isDirectory()) return failure("WRONG_PATH_KIND", "Directory unavailable.");
+      entries = await fsp.readdir(path, { withFileTypes: true });
+    } catch (error) {
+      const code = fsErrorCode(error);
+      if (code === "ENOENT" || code === "ENOTDIR") return failure("PATH_MISSING", "Directory unavailable.");
+      if (code === "EINVAL" || code === "ENAMETOOLONG") return failure("UNSUPPORTED_PATH", "Directory unavailable.");
+      return failure("WINDOWS_IO_UNAVAILABLE", "Directory unavailable.");
+    }
+    if (signal.aborted) return failure("CANCELLED", "Directory listing cancelled.");
+    let visited = 0;
+    let truncated = false;
+    const names: string[] = [];
+    for (const entry of entries) {
+      if (++visited > 5000 || names.length >= limit) { truncated = true; break; }
+      if (entry.isSymbolicLink()) { truncated = true; continue; }
+      if (!entry.isDirectory()) continue;
+      const name = entry.name;
+      if (name.length === 0 || name === "." || name === ".." || /[\\/]/.test(name) || invalidSegment.test(name)) { truncated = true; continue; }
+      names.push(name);
+    }
+    return { ok: true, value: { names, truncated, visited } };
   }
   async listDirectoriesGroup(values:readonly string[],limit:number,signal:AbortSignal):Promise<readonly Result<{names:readonly string[];truncated:boolean;visited:number}>[]>{
     const paths=values.map(v=>this.normalizeLocalPath(v));
@@ -268,18 +314,24 @@ export class WindowsDiscoveryIO implements WindowsDiscoveryAccess, FileProbe {
     const path = this.normalizeLocalPath(value);
     if (!path) return failure("UNSUPPORTED_PATH", "Unsupported file path.");
     if (!Number.isInteger(maxBytes) || maxBytes < 1 || maxBytes > DISCOVERY_LIMITS.xmlBytes) return failure("INVALID_LIMIT", "File limit invalid.");
-    let result = await this.request<string>({ op: "read", path, limit: maxBytes }, signal);
-    if (!result.ok && result.error.code === "FILE_CHANGED" && !signal.aborted) {
-      await new Promise<void>(resolve => setTimeout(resolve, 50));
-      result = await this.request<string>({ op: "read", path, limit: maxBytes }, signal);
-    }
-    if (!result.ok) return result;
-    if (typeof result.value !== "string" || result.value.length > Math.ceil(maxBytes / 3) * 4) return failure("FILE_TOO_LARGE", "File exceeds size limit.");
+    if (signal.aborted) return failure("CANCELLED", "File read cancelled.");
+    let bytes: Buffer;
     try {
-      const bytes = Buffer.from(result.value, "base64");
-      if (bytes.length > maxBytes) return failure("FILE_TOO_LARGE", "File exceeds size limit.");
-      return { ok: true, value: new TextDecoder("utf-8", { fatal: true }).decode(bytes) };
-    } catch { return failure("INVALID_UTF8", "File is not valid UTF-8."); }
+      const info = await fsp.lstat(path);
+      if (info.isSymbolicLink()) return failure("REPARSE_POINT", "File unavailable.");
+      if (!info.isFile()) return failure("WRONG_PATH_KIND", "File unavailable.");
+      if (info.size > maxBytes) return failure("FILE_TOO_LARGE", "File exceeds size limit.");
+      bytes = await fsp.readFile(path, { signal });
+    } catch (error) {
+      const code = fsErrorCode(error);
+      if (code === "ENOENT" || code === "ENOTDIR") return failure("PATH_MISSING", "File unavailable.");
+      if (error && typeof error === "object" && "name" in error && (error as { name?: unknown }).name === "AbortError") return failure("CANCELLED", "File read cancelled.");
+      return failure("WINDOWS_IO_UNAVAILABLE", "File unavailable.");
+    }
+    if (signal.aborted) return failure("CANCELLED", "File read cancelled.");
+    if (bytes.length > maxBytes) return failure("FILE_TOO_LARGE", "File exceeds size limit.");
+    try { return { ok: true, value: new TextDecoder("utf-8", { fatal: true }).decode(bytes) }; }
+    catch { return failure("INVALID_UTF8", "File is not valid UTF-8."); }
   }
   async inspectInstallation(root: string, launcher: string, signal: AbortSignal): Promise<Result<InstallationInspection>> {
     const path = this.normalizeLocalPath(root);
@@ -298,32 +350,45 @@ export class WindowsDiscoveryIO implements WindowsDiscoveryAccess, FileProbe {
   settingsFile(dataRoot:string,slot:"settings"|"projectCache"="settings"):SettingsFile{
     const path=this.normalizeLocalPath(dataRoot);
     const cache=slot==="projectCache"?{cache:true as const}:{};
+    const fileName=slot==="projectCache"?"ide-hub-project-cache-v1.json":"ide-hub-settings-v1.json";
+    const filePath=path?win32.join(path,fileName):null;
     const fail=()=>failure("SETTINGS_ROOT_INVALID","Plugin settings directory is unavailable.");
     let bound:{rootIdentity:string;volumeDevice:string}|undefined;
     let pendingWrite=false;
     return {
       read:async()=>{
-        if(!path)return fail();
+        if(!path||!filePath)return fail();
         if(pendingWrite)return failure("SETTINGS_RECOVERY_PENDING","Previous settings helper has not physically ended.");
-        const result=await this.readRequest<{content:string|null;rootIdentity:string;volumeDevice:string}>({op:"settingsRead",path,...cache},this.initialReadSignal);
-        if(!result.ok)return result;
-        const v=result.value;
-        if(!v||!identityValid(v.rootIdentity)||!deviceValid(v.volumeDevice))return failure("WINDOWS_RESPONSE_INVALID","Settings directory identity unavailable.");
-        if(bound&&(bound.rootIdentity!==v.rootIdentity||bound.volumeDevice.toLowerCase()!==v.volumeDevice.toLowerCase()))return failure("SETTINGS_ROOT_CHANGED","Plugin settings directory changed; restart the host instance.");
-        bound={rootIdentity:v.rootIdentity,volumeDevice:v.volumeDevice};
-        if(v.content===null)return {ok:true,value:null};
-        if(typeof v.content!=="string"||v.content.length>Math.ceil(SETTINGS_MAX_BYTES/3)*4)return failure("SETTINGS_TOO_LARGE","Settings exceed the size limit.");
+        if(this.initialReadSignal.aborted)return failure("CANCELLED","Settings read cancelled.");
+        let bytes:Buffer;
         try{
-          const bytes=Buffer.from(v.content,"base64");
-          if(bytes.length>SETTINGS_MAX_BYTES||bytes.toString("base64")!==v.content)return failure("SETTINGS_ENCODING_INVALID","Invalid settings encoding.");
-          return {ok:true,value:new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(bytes)};
-        }catch{return failure("SETTINGS_ENCODING_INVALID","Invalid settings encoding.");}
+          const info=await fsp.lstat(filePath);
+          if(info.isSymbolicLink())return failure("SETTINGS_ROOT_INVALID","Plugin settings file is unavailable.");
+          if(!info.isFile())return failure("SETTINGS_ROOT_INVALID","Plugin settings file is unavailable.");
+          if(info.size>SETTINGS_MAX_BYTES)return slot==="projectCache"?failure("FILE_TOO_LARGE","Cache exceeds the size limit."):failure("SETTINGS_TOO_LARGE","Settings exceed the size limit.");
+          bytes=await fsp.readFile(filePath);
+        }catch(error){
+          const code=fsErrorCode(error);
+          if(code==="ENOENT")return {ok:true,value:null};
+          return failure("WINDOWS_IO_UNAVAILABLE","Settings unavailable.");
+        }
+        if(bytes.length>SETTINGS_MAX_BYTES)return slot==="projectCache"?failure("FILE_TOO_LARGE","Cache exceeds the size limit."):failure("SETTINGS_TOO_LARGE","Settings exceed the size limit.");
+        try{return {ok:true,value:new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(bytes)};}
+        catch{return slot==="projectCache"?failure("INVALID_UTF8","Invalid cache encoding."):failure("SETTINGS_ENCODING_INVALID","Invalid settings encoding.");}
       },
       replace:async(expected,content,writeSignal)=>{
         if(writeSignal.aborted)return failure("CANCELLED","Settings operation cancelled before writing.");
-        if(!path||!bound)return fail();
+        if(!path||!filePath)return fail();
         if(pendingWrite)return failure("SETTINGS_SAVE_UNCERTAIN","Previous settings helper has not physically ended.");
         if(Buffer.byteLength(content,"utf8")>SETTINGS_MAX_BYTES||expected!==null&&Buffer.byteLength(expected,"utf8")>SETTINGS_MAX_BYTES)return failure("SETTINGS_TOO_LARGE","Settings exceed the size limit.");
+        if(!bound){
+          const result=await this.request<{content:string|null;rootIdentity:string;volumeDevice:string}>({op:"settingsRead",path,...cache},writeSignal);
+          if(!result.ok)return result;
+          const v=result.value;
+          if(!v||!identityValid(v.rootIdentity)||!deviceValid(v.volumeDevice))return failure("WINDOWS_RESPONSE_INVALID","Settings directory identity unavailable.");
+          bound={rootIdentity:v.rootIdentity,volumeDevice:v.volumeDevice};
+        }
+        if(writeSignal.aborted)return failure("CANCELLED","Settings operation cancelled before writing.");
         pendingWrite=true;
         const result=await this.request<true>({op:"settingsReplace",path,...cache,...bound,expectedExists:expected!==null,expected:expected===null?"":Buffer.from(expected,"utf8").toString("base64"),content:Buffer.from(content,"utf8").toString("base64")},writeSignal,()=>{pendingWrite=false;});
         if(result.ok&&result.value!==true)return failure("SETTINGS_SAVE_UNCERTAIN","Settings commit status unknown.");
@@ -338,11 +403,19 @@ export class WindowsDiscoveryIO implements WindowsDiscoveryAccess, FileProbe {
     return result.value===true?{ok:true,value:true}:failure("CONFIRMATION_CANCELLED","Native confirmation was not granted.");
   }
   async roots(signal: AbortSignal): Promise<Result<DiscoveryRoots>> {
-    const result = await this.request<DiscoveryRoots>({ op: "roots" }, signal);
-    if (!result.ok) return result;
-    const v = result.value;
-    if (typeof v?.home !== "string" || typeof v.roaming !== "string" || typeof v.local !== "string" || !Array.isArray(v.programFiles) || !v.programFiles.every(p => typeof p === "string")) return failure("WINDOWS_RESPONSE_INVALID", "Known folders unavailable.");
-    return result;
+    if (signal.aborted) return failure("CANCELLED", "Root discovery cancelled.");
+    const env = (...names: string[]): string | undefined => {
+      for (const name of names) {
+        const value = process.env[name];
+        if (typeof value === "string" && value.length > 0) return value;
+      }
+      return undefined;
+    };
+    const home = env("USERPROFILE") ?? ((env("HOMEDRIVE") ?? "") + (env("HOMEPATH") ?? ""));
+    const roaming = env("APPDATA") ?? (home ? win32.join(home, "AppData", "Roaming") : "");
+    const local = env("LOCALAPPDATA") ?? (home ? win32.join(home, "AppData", "Local") : "");
+    const programFiles = [...new Set([env("ProgramFiles", "PROGRAMFILES"), env("ProgramFiles(x86)", "PROGRAMFILES(X86)")].filter((value): value is string => !!value))];
+    return { ok: true, value: { home, roaming, local, programFiles } };
   }
   async registrations(signal: AbortSignal): Promise<Result<{ entries: readonly InstallationRegistration[]; truncated: boolean; incomplete: boolean; successfulViews: number; failedViews: number }>> {
     const result = await this.request<{ entries: InstallationRegistration[]; truncated: boolean; incomplete: boolean; successfulViews: number; failedViews: number }>({ op: "registry" }, signal);

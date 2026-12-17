@@ -2,6 +2,8 @@
 
 在 uTools 中集中搜索、筛选并打开本机 JetBrains IDE 历史项目的 Windows 插件。纯本地离线运行：不联网、无遥测、无账号。
 
+当前版本：1.0.1
+
 ![License](https://img.shields.io/badge/license-MIT-blue.svg)
 ![Platform](https://img.shields.io/badge/platform-Windows-lightgrey)
 ![uTools](https://img.shields.io/badge/uTools-8.x-blue)
@@ -10,7 +12,7 @@
 
 - 读取本机 JetBrains `recentProjects.xml`、Windows 安装登记及常见安装目录
 - 按产品与规范化路径聚合项目，支持多词搜索、IDE 筛选与隐藏缺失目录
-- 自动发现本机 IDE；确认可执行路径后可快速打开项目
+- 自动发现本机 IDE；确认可执行路径后可快速打开项目，启动后立即关闭插件窗口
 - 本地展示缓存，重复打开时快速恢复列表
 - 纯本地离线运行：不联网、无遥测、无账号
 
@@ -85,7 +87,7 @@ docs/       产品需求、架构、设计决策、安全说明与第三方许�
 ## 已知限制
 
 - 仅支持 Windows 与 JetBrains 系 IDE
-- 轻量启动以精确确认的 IDE 可执行路径、`lstatSync` 检查和固定系统 `cmd /c start` 交接为边界，接受本地替换、重解析点与检查-执行间竞态；详见 [SECURITY-LICENSE.md](docs/SECURITY-LICENSE.md) 与 [ARCHITECTURE.md](docs/ARCHITECTURE.md) §17
+- 轻量启动以精确确认的 IDE 可执行路径、`lstatSync` 检查和固定系统 `cmd /c start` 交接为边界；配置/历史/项目探测改为 Node 直接 `fs` 读取，不再做原生句柄级校验；详见 [SECURITY-LICENSE.md](docs/SECURITY-LICENSE.md) 与 [ARCHITECTURE.md](docs/ARCHITECTURE.md) §17–§19
 - 首次运行需要发现本机 IDE 与历史文件，耗时取决于本机数据量
 
 ## 反馈与贡献

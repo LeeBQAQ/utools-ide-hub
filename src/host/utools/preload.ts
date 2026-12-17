@@ -182,7 +182,7 @@ const bridge:HubBridge={
     if(!validNumber(token))return invalid();
     h.cancelPreparedLaunch(token);return success(true);
   }),
-  exit:()=>safe(()=>{if(!host)return unavailable();host.outPlugin(false);return success(true);})
+  exit:()=>safe(()=>{if(!host)return unavailable();host.hideMainWindow?.();host.outPlugin(false);return success(true);})
 };
 Object.defineProperty(window,"ideHub",{value:Object.freeze(bridge),writable:false,configurable:false});
 async function enter(code:unknown):Promise<void>{

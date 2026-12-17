@@ -23,6 +23,8 @@ export interface DiscoveryRoots {
 }
 export interface InstallationInspection { readonly metadata: string; readonly rootIdentity: string; readonly ancestors: readonly string[]; readonly launcherIdentity: string; readonly volumeDevice: string }
 export interface WindowsDiscoveryAccess extends LocalFileAccess {
+  /** Direct config-root listing for known JetBrains/Google configuration directories. */
+  listConfigDirectories(value:string,limit:number,signal:AbortSignal):Promise<Result<{ readonly names: readonly string[]; readonly truncated: boolean; readonly visited:number }>>;
   /** Optional fixed-root enumeration sharing a single name-visit budget in order. */
   listDirectoriesGroup?(values:readonly string[],limit:number,signal:AbortSignal):Promise<readonly Result<{readonly names:readonly string[];readonly truncated:boolean;readonly visited:number}>[]>;
   inspectInstallation(root: string, launcher: string, signal: AbortSignal): Promise<Result<InstallationInspection>>;

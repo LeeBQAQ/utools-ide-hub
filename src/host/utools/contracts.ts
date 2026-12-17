@@ -41,6 +41,7 @@ export interface UToolsEvents {
   onPluginEnter(callback:(event:{code:string})=>void):void;
   onPluginOut(callback:(isKill:boolean)=>void):void;
   showOpenDialog(options:{title:string;properties:readonly ("openFile"|"openDirectory")[];filters?:readonly {name:string;extensions:readonly string[]}[]}):string[]|undefined;
+  hideMainWindow?():void;
   outPlugin(isKill?:boolean):void;
 }
 declare global {interface Window {readonly ideHub?:HubBridge;readonly utools?:UToolsEvents}}

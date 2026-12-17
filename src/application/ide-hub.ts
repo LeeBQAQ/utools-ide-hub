@@ -63,14 +63,12 @@ export class IdeHub {
   private launchToken=0;
   private preparedLaunch:PreparedLaunch|undefined;
   private displayedSnapshot:Snapshot|undefined;
-  private cachedLaunchRows:readonly ProjectItem[]=[];
   constructor(private readonly scanner:HubScanner,private readonly probe:FileProbe,private readonly store:HubSettingsStore,private readonly launcher:AuthorizedLauncher,private readonly inspector:InstallationPreview,private readonly productNames:Readonly<Record<string,string>>,private readonly normalizePath:(value:string)=>string|null,private readonly cache?:ProjectCache,private readonly coldCacheLaunchEnabled=false){}
   initialize():Promise<void>{
     if(this.initTask)return this.initTask;
     this.initTask=(async()=>{
       const initAt=performance.now();
       const [loaded,cached]=await Promise.all([this.store.load().catch(()=>({settings:defaultSettings(),writable:false,resettable:false,diagnostic:diagnostic("SETTINGS_READ_FAILED","Settings unavailable; read-only.")})).then(value=>{perf("init.settingsRead",initAt,{writable:value.writable});return value;}),this.revision===0&&this.generation===0?this.cache?.read().catch(()=>undefined).then(value=>{perf("init.cacheRead",initAt,{hit:!!value,projects:value?.projects.length??0});return value;}):undefined]);
-      this.cachedLaunchRows=[];
       this.settings=copy(loaded.settings);this.writable=loaded.writable;this.resettable=loaded.resettable;
       const permanent=["SETTINGS_VERSION_UNSUPPORTED","SETTINGS_SCHEMA_UNDETERMINED","SETTINGS_CORRUPT","SETTINGS_ENCODING_INVALID","SETTINGS_TOO_LARGE","SETTINGS_ROOT_CHANGED","SETTINGS_ROOT_INVALID"];
       this.recoveryRequired=!loaded.writable&&!permanent.includes(loaded.diagnostic?.code??"");this.settingsDiagnostic=loaded.diagnostic;this.initialized=true;
@@ -78,7 +76,6 @@ export class IdeHub {
         // Cache cannot contain an authorized installation or project identity.
         this.snapshot={generation:0,revision:0,stale:true,persisted:true,projects:cached.projects.filter(p=>Object.hasOwn(this.productNames,p.productId)),installations:[],installationStatus:"pending"};
       }
-      if(this.snapshot.persisted&&this.coldCacheLaunchEnabled)this.cachedLaunchRows=copy(this.snapshot.projects);
       perf("init.complete",initAt,{cacheAccepted:this.snapshot.persisted===true,projects:this.snapshot.projects.length});
     })();return this.initTask;
   }
@@ -116,7 +113,7 @@ export class IdeHub {
   private restorePersisted(round:Round):void{if(round.persistedBase&&round.revision===this.revision)this.snapshot=round.persistedBase;}
   private stale():void{this.snapshot={...this.snapshot,stale:true};}
   private invalidate():void{
-    this.cachedLaunchRows=[];this.preparedLaunch=undefined;this.displayedSnapshot=undefined;this.revision++;this.stale();this.active?.controller.abort();this.preview=undefined;this.previewController?.abort();
+    this.preparedLaunch=undefined;this.displayedSnapshot=undefined;this.revision++;this.stale();this.active?.controller.abort();this.preview=undefined;this.previewController?.abort();
     for(const controller of this.launchControllers)controller.abort();
   }
   /** Reuse only a complete scan in this settings revision and live hub instance. */
@@ -217,7 +214,6 @@ export class IdeHub {
     if(round.progress==="failed"){this.restorePersisted(round);this.stale();}
     this.publish(round);
     perf("scan.snapshotPublished",scanAt,{generation:round.generation,projects:this.snapshot.projects.length,complete:round.progress==="completed"});
-    if(round.progress==="completed"&&this.current(round))this.cachedLaunchRows=[];
     if(round.progress==="completed"&&this.current(round)&&this.writable&&this.snapshot.generation===round.generation&&this.cache){
       // Best effort, independent of settings; failed cache IO cannot fail the scan.
       const cacheAt=performance.now();await this.cache.write(round.settings,this.snapshot.projects,signal).catch(()=>undefined);
@@ -349,12 +345,9 @@ export class IdeHub {
       let project:ProjectItem,installations:readonly IdeInstallation[];
       const recent=snap.completedAt!==undefined&&performance.now()-snap.completedAt<ENTRY_CACHE_MS;
       const early=!snap.stale&&this.active?.earlyLaunch===true&&this.active.generation===snap.generation;
-      // Fresh completed in-memory evidence may be reused while the background
-      // scan runs. V05/Release lightweight launch only lstat-checks the final
-      // executable/directory and matches the settings binding; it does not
-      // revalidate native object identity.
-      const cached=this.coldCacheLaunchEnabled&&snap.persisted&&snap.revision===revision&&this.cachedLaunchRows.some(p=>p.id===selected.id&&p.productId===selected.productId&&p.canonicalPath===selected.canonicalPath&&p.availability==="exists");
-      const fast=cached?this.cachedLaunchEvidence(selected):undefined;
+      // Lightweight launch uses the displayed row plus an exact manual binding;
+      // explicit IDE selection still goes through the foreground resolver.
+      const fast=!allCandidates&&this.coldCacheLaunchEnabled&&snap.revision===revision&&selected.availability==="exists"?this.cachedLaunchEvidence(selected):undefined;
       if(fast){project=fast.project;installations=fast.installations;perf("launch.cacheFastPath",performance.now(),{hit:true});}
       else if(!snap.persisted&&snap.revision===revision&&snap.installationStatus==="complete"&&(recent||early)&&selected.availability==="exists"&&selected.projectIdentity&&selected.installationIds.length){
         project=selected;installations=snap.installations;

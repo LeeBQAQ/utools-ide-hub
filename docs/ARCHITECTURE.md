@@ -159,12 +159,22 @@ IdeHub Round 新增共享 probeTasks 与 earlyLaunch，冷缓存仅在当前源/
 V05/Release 的实际启动链：
 
 - 桥接口：`prepareLaunch(generation, projectId, allCandidates)` 取得当前显示的选中项并独立解析证据，返回一次性 60 秒票据与候选；`launchPrepared(token, installationId)` 消费票据并调用 `LightweightWindowsLauncher`；`cancelPreparedLaunch(token)` 释放未用票据。旧 bridge `launch` 已移除；后台扫描不再作为启动门禁。
-- 前台证据：通常由 `JetBrainsApplicationScanner.resolveLaunch` 在受控队列内重新枚举同产品启用来源、读取当前历史、仅探测选中项目全部路径变体并复核候选；无匹配手工绑定时才走完整安装发现。`resolveLaunch` 受 session/revision/取消复核约束，票据绑定 epoch/revision。
-- 冷缓存快速路径：仅 V05/Release 启用。持久缓存行须精确匹配当前显示项的产品/规范路径且原 availability=exists；当前设置须有该产品唯一精确手工确认绑定、无来源级启动偏好且产品偏好一致；以该绑定重建预期安装，跳过当前历史读取和原生探测；最终 launch 仍核对绑定与路径。7 天 TTL、设置摘要匹配、设置变更/完整扫描清除快速索引保持不变；`resetSettings` 以空投影重写缓存。
-- 轻量执行：`LightweightWindowsLauncher` 要求 installation 与 `settings.manualInstallations` 中的精确产品/根/启动器/双身份匹配；固定产品相对启动器、规范路径、拒绝 shell 元字符/控制字符与末尾反斜杠；`lstatSync` 检查 exe 文件与项目目录；以受控 `env.ComSpec` 执行 `/d /v:off /s /c start "" "exe" "path"`（`windowsVerbatimArguments`、cwd=bin、detached、stdio ignore）异步交接给 Windows。不调用 checkLaunch/shellLaunch，不做最终原生身份/祖先/元数据复核，不自动提权或重试。60 秒超时返回 `LAUNCH_ACCEPTANCE_UNKNOWN` 并释放 pending；session out/suspend 释放 pending token；单飞内并发启动返回 BUSY。cmd 退出码为 0 不等同于 IDE 已成功打开（待真实宿主复验）。
+- 前台证据：v1.0.1 起先尝试显示项快速路径（见下条）；未命中时才由 `JetBrainsApplicationScanner.resolveLaunch` 在受控队列内重新枚举同产品启用来源、读取当前历史、仅探测选中项目全部路径变体并复核候选，无匹配手工绑定时才走完整安装发现。`resolveLaunch` 受 session/revision/取消复核约束，票据绑定 epoch/revision。
+- 快速路径：V05/Release 启用。当前显示项（含恢复的缓存行）须 availability=exists、产品/规范路径匹配，且当前显示快照 revision 等于应用 revision；当前设置须有该产品唯一精确手工确认绑定、无来源级启动偏好且来源/产品偏好不冲突；以该绑定重建预期安装，跳过当前历史读取和原生探测；显式选择 IDE 时仍走前台解析。最终 launch 仍核对绑定与路径。7 天 TTL、设置摘要匹配、设置变更/完整扫描清除快速索引保持不变；`resetSettings` 以空投影重写缓存。
+- 轻量执行：`LightweightWindowsLauncher` 要求 installation 与 `settings.manualInstallations` 中的精确产品/根/启动器/双身份匹配；固定产品相对启动器、规范路径、拒绝 shell 元字符/控制字符与末尾反斜杠；`lstatSync` 检查 exe 文件与项目目录；以受控 `env.ComSpec` 执行 `/d /v:off /s /c start "" "exe" "path"`（`windowsVerbatimArguments`、cwd=bin、detached、stdio ignore）异步交接给 Windows。不调用 checkLaunch/shellLaunch，不做最终原生身份/祖先/元数据复核，不自动提权或重试。`spawn` 成功即向 UI 返回 accepted 并隐藏/退出插件窗口；cmd 的 exit/error 后续只释放 pending（60 秒超时返回 `LAUNCH_ACCEPTANCE_UNKNOWN` 并释放 pending；session out/suspend 释放 pending token；单飞内并发启动返回 BUSY），不再向 UI 提示。仅 spawn 发射前的同步错误保留窗口显示错误。
 - 已移除：`WindowsProjectLauncher`、`spawnVerifiedProcess`、`checkLaunch`/`shellLaunch`、PowerShell `launchCheck`/`shellLaunch` 分支、`IdeHubNativeLaunch` C#、旧 bridge `launch` 与 `selectedProbeReady` 字段。
 - 剩余风险：本地替换、重解析点、检查-执行间短竞态及 UAC/Shell 行为由系统决定；详见 SECURITY-LICENSE 2026-12-16 修订。自动发现 verified 未手工确认的安装必须先确认（设置页提供确认入口）。
 
 ## 18. Release 构建模式与诊断开关（2026-12-16，ADR-24）
 
 `scripts/build.mjs --release` 输出 `dist-release/`；`--v05` 输出 `dist-v05/`；默认 engineering 输出 `dist/`；`--v04` 不再构建，只通过 `check:dist:v04` 按记录哈希校验冻结包。构建期 define 固定四个闸门：`SETTINGS_WRITE_ENABLED`、`LAUNCH_ENABLED`、`RELEASE_ENABLED`、`DIAGNOSTICS_ENABLED`。release：启动与设置写入均为 true、RELEASE 为 true、DIAGNOSTICS 为 false；v05：启动与设置写入均为 true、RELEASE 为 false、DIAGNOSTICS 为 true；engineering：启动与设置写入均为 false、RELEASE 为 false、DIAGNOSTICS 为 true；直接源码 bundle 未定义保守关闭。UI 通过 `bridge.info().release` 区分正式版显示；性能日志两端由 `DIAGNOSTICS_ENABLED` / `UI_PERF_ENABLED` 编译期关闭。插件离线运行、不收集用户数据；Release 不设隐私同意门禁。`check-dist` 校验唯一闸门声明、文件清单（新构建含 LICENSE）、预加载运行时导入白名单与桥标记；冻结 V04 只读校验使用记录哈希，不重建。
+
+## 19. v1.0.1 启动与读取优化（2026-12-17，ADR-25）
+
+`WindowsDiscoveryIO` 的直接读取边界：
+
+- Node `fs` 直接读取：环境变量/用户目录得到的已知根目录；插件设置与缓存文件读取；JetBrains/Google 配置目录枚举（`listConfigDirectories`）；历史 `recentProjects.xml` 读取（`readUtf8`）；项目目录存在性探测（`probeLocal`，身份由 `lstat` 的 dev/ino 派生）。目标路径做规范化与 `lstat` 普通检查（拒绝目标为符号链接/非目录/非文件）。
+- 仍由 PowerShell/Native helper 负责：设置/缓存写入与 CAS（直接读取后首次写入时通过 helper `settingsRead` 取得根身份绑定）、原生确认对话框、注册表查询、Toolbox/Program Files 安装目录枚举、`product-info.json` 检查与安装双身份校验、安装根 `check`。
+- 不再提供 handle-relative/no-reparse/卷设备等原生校验的读取路径：已知根目录、设置/缓存、配置目录枚举、历史 XML 与项目目录探测；风险与留痕见 SECURITY-LICENSE 2026-12-17 修订。
+- UI 文案清理：移除顶部运行状态条、`V05`/`V04`/`只读预览` 模式标签、`工程预览`/`V04 验收`/`V05 验收` 组合、开发者向宿主提示、设置中的 Node/Electron 运行信息、启动成功提示；`打开时独立校验项目和 IDE。` 改为 `可直接打开项目。`；保留真实错误与扫描诊断/排障信息。
+- 背景扫描策略保持：有效缓存下仍自动后台扫描；启动快速路径与缓存显示互不影响。

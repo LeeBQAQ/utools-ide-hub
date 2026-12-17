@@ -20,10 +20,10 @@
       <nav aria-label="页面"><button id="nav-projects" type="button" aria-current="page">项目</button><button id="nav-settings" type="button">设置</button></nav>
       <button id="refresh" type="button">重新扫描</button>
     </header>
-    <p id="host-state" class="notice" role="status">等待 uTools 宿主…</p>
+    <p id="host-state" class="notice" role="status" hidden></p>
     <p id="message" class="message" role="status" aria-live="polite" hidden></p>
     <section id="projects-page" aria-labelledby="project-heading">
-      <div class="section-head project-heading"><h2 id="project-heading">最近项目</h2><span id="project-mode" class="muted"></span><span id="scan-status" class="muted" role="status"></span><span id="project-count"></span></div>
+      <div class="section-head project-heading"><h2 id="project-heading">最近项目</h2><span id="scan-status" class="muted" role="status"></span><span id="project-count"></span></div>
       <p id="empty-projects" class="empty">等待扫描…</p>
       <ul id="project-list" class="project-list" aria-label="搜索结果"></ul>
       <button id="more" type="button" hidden>显示更多</button>
@@ -63,7 +63,7 @@
       </details>
       <details class="panel settings-group">
         <summary><span>扫描诊断</span><span id="diagnostics-summary" class="muted"></span></summary>
-        <div class="group-content"><p id="settings-progress" class="muted" role="status"></p><div id="diagnostics"></div><p id="runtime" class="muted"></p></div>
+        <div class="group-content"><p id="settings-progress" class="muted" role="status"></p><div id="diagnostics"></div></div>
       </details>
       <div class="settings-actions"><button id="reset" type="button" class="danger">清理设置</button><button id="discard" type="button">放弃修改</button><button id="save" type="button" class="primary">保存设置</button></div>
     </section>
